@@ -691,7 +691,7 @@ function screenDocenteInicio(){
             <div class="assistant-label"><span class="assistant-pulse"></span>Recomendación del asistente</div>
             <div class="assistant-msg">${esc(d.recomendacion?.mensaje || 'No hay recomendaciones en este momento.')}</div>
           </div>
-          <button class="btn btn-primary" style="margin-top:14px;" id="btnIrHoy">Ir a Hoy en Aula Viva →</button>
+          <button type="button" class="btn btn-primary" style="margin-top:14px;" id="btnIrHoy">Ir a Mi clase de hoy →</button>
         </div>
 
         ${d.tendencia ? `
@@ -722,15 +722,15 @@ function screenHoyEnAulaViva(){
   const a = state.cache.actividadHoy;
   if(!a){
     return `
-      <div class="page-head"><h1>Hoy en Aula Viva</h1><p>Todo lo que necesitas para la jornada de hoy, en un solo lugar.</p></div>
-      ${emptyState('No tienes ninguna actividad programada para hoy.')}
+      <div class="page-head"><h1>Mi clase de hoy</h1><p>Todo lo que necesitas para la jornada de hoy, en un solo lugar.</p></div>
+      ${emptyState('No tienes ninguna actividad programada para hoy.', 'Puedes revisar las próximas en "Mis actividades".', ['Ver mis actividades','actividades'])}
     `;
   }
 
   return `
     <div class="page-head">
-      <h1>Hoy en Aula Viva</h1>
-      <p>Todo lo que necesitas para la jornada de hoy, en un solo lugar.</p>
+      <h1>Mi clase de hoy</h1>
+      <p>Revisa la actividad y, cuando estés en el salón, pulsa <b>Comenzar la clase</b>. Te guiaremos en 5 pasos.</p>
     </div>
 
     <div class="card">
@@ -775,7 +775,7 @@ function screenHoyEnAulaViva(){
         <p style="font-size:12.5px; color:var(--ink-900);">${esc(a.metaSmart || 'Sin definir')}</p>
       </div>
 
-      <button class="btn btn-primary btn-lg btn-block" style="margin-top:20px;" id="btnComenzar">Comenzar actividad</button>
+      <button type="button" class="btn btn-primary btn-lg btn-block" style="margin-top:20px;" id="btnComenzar">▶ Comenzar la clase (5 pasos)</button>
     </div>
   `;
 }
@@ -786,17 +786,16 @@ function screenHoyEnAulaViva(){
 function renderFlujoActividad(){
   const a = state.cache.actividadHoy;
   const steps = ['Preparación','Inicio','Implementación','Evidencia','Cierre'];
-  const stepper = `
-    <div style="display:flex; gap:6px; margin-bottom:22px;">
+  const pasoActual = Math.min(state.flowStep, 5);
+  const stepper = state.flowStep <= 5 ? `
+    <p class="flow-counter" aria-live="polite">Paso ${pasoActual} de 5 · <b>${steps[pasoActual-1]}</b></p>
+    <ol class="stepper" aria-label="Pasos de la sesión">
       ${steps.map((s,i)=>{
         const n = i+1;
         const st = n < state.flowStep ? 'done' : n===state.flowStep ? 'active' : 'pending';
-        return `<div style="flex:1; text-align:center;">
-          <div style="height:4px; border-radius:4px; background:${st==='pending'?'var(--line)':st==='active'?'var(--moss-500)':'var(--growth-500)'}; margin-bottom:6px;"></div>
-          <div style="font-size:10px; font-weight:600; color:${st==='pending'?'var(--ink-600)':'var(--moss-900)'};">${n}. ${s}</div>
-        </div>`;
+        return `<li class="step ${st}" ${st==='active'?'aria-current="step"':''}><span class="step-bar"></span><span class="step-label">${n}. ${s}</span></li>`;
       }).join('')}
-    </div>`;
+    </ol>` : '';
 
   let body = '';
   if(state.flowStep===1) body = pasoPreparacion();
@@ -806,59 +805,75 @@ function renderFlujoActividad(){
   else if(state.flowStep===5) body = pasoCierre();
   else if(state.flowStep===6) body = pasoConfirmacion();
 
-  return `<div class="page-head"><h1>${esc(a.nombre)}</h1><p>Grupo ${esc(a.grupo?.nombre||'—')} · ${formatDate(a.fechaProgramada)}</p></div>${stepper}<div class="card" id="flujoCard">${body}</div>`;
+  const aviso = state._avisoFlujo ? `<div class="msg-aviso" role="status">${esc(state._avisoFlujo)}</div>` : '';
+  return `<div class="page-head"><h1>${esc(a.nombre)}</h1><p>Grupo ${esc(a.grupo?.nombre||'—')} · ${formatDate(a.fechaProgramada)}</p></div>${stepper}${aviso}<div class="card" id="flujoCard">${body}</div>`;
+}
+
+// Botones de navegación del flujo: siempre "Atrás" + "Siguiente" en el mismo lugar.
+function accionesPaso(textoSiguiente, deshabilitado=false){
+  return `
+    <div class="flow-actions">
+      <button type="button" class="btn btn-secondary" id="btnPrevStep">← Atrás</button>
+      <button type="button" class="btn btn-primary" id="btnNextStep" ${deshabilitado?'disabled aria-describedby="ayudaPaso"':''}>${textoSiguiente}</button>
+    </div>`;
 }
 
 function pasoPreparacion(){
   const items = [
-    ['recursos','Recursos preparados'], ['espacio','Espacio preparado'],
-    ['roles','Roles definidos'], ['meta','Meta SMART preparada'],
+    ['recursos','Tengo listos los recursos y materiales'], ['espacio','El salón está organizado'],
+    ['roles','Los roles de los equipos están definidos'], ['meta','La meta SMART está lista para compartir'],
   ];
+  const listos = Object.values(state.checklist).every(Boolean);
   return `
-    <div class="card-title">Paso 1 · Preparación</div>
+    <h2 class="card-title">Paso 1 · Preparación</h2>
+    <p class="paso-ayuda">Antes de empezar, marca lo que ya tienes listo.</p>
+    <div role="group" aria-label="Lista de preparación">
     ${items.map(([key,label])=>`
-      <div class="checklist-item" data-check="${key}" style="cursor:pointer;">
-        <div class="check-box ${state.checklist[key]?'checked':''}"></div>
+      <button type="button" class="checklist-item" role="checkbox" aria-checked="${state.checklist[key]?'true':'false'}" data-check="${key}">
+        <span class="check-box ${state.checklist[key]?'checked':''}" aria-hidden="true"></span>
         <span>${label}</span>
-      </div>
+      </button>
     `).join('')}
-    <button class="btn btn-primary btn-block" style="margin-top:18px;" id="btnNextStep" ${Object.values(state.checklist).every(Boolean)?'':'disabled'}>Continuar a Inicio →</button>
+    </div>
+    <p class="field-hint" id="ayudaPaso" ${listos?'hidden':''}>Marca las cuatro casillas para continuar.</p>
+    ${accionesPaso('Continuar a Inicio →', !listos)}
   `;
 }
 
 function pasoInicio(){
   const a = state.cache.actividadHoy;
   return `
-    <div class="card-title">Paso 2 · Inicio</div>
-    <p style="font-size:13px; color:var(--ink-600); margin-bottom:12px;">Instrucciones de la actividad para compartir con el grupo:</p>
+    <h2 class="card-title">Paso 2 · Inicio</h2>
+    <p class="paso-ayuda">Lee o proyecta estas instrucciones para el grupo:</p>
     <div class="card" style="background:var(--paper-100);">
-      <p style="font-size:13.5px; line-height:1.7;">${a.descripcion || a.objetivo}</p>
+      <p style="font-size:15px; line-height:1.7;">${esc(a.descripcion || a.objetivo)}</p>
     </div>
-    <button class="btn btn-primary btn-block" style="margin-top:18px;" id="btnNextStep">Iniciar implementación →</button>
+    ${accionesPaso('Iniciar implementación →')}
   `;
 }
 
 function pasoImplementacion(){
   return `
-    <div class="card-title">Paso 3 · Implementación</div>
-    <p style="font-size:13px; color:var(--ink-600); margin-bottom:14px;">Observa el desarrollo de la actividad. Los detalles finos (participación, colaboración, autonomía) se registran en el cierre de sesión, al final.</p>
+    <h2 class="card-title">Paso 3 · Implementación</h2>
+    <p class="paso-ayuda">Observa el trabajo de los equipos. La participación, colaboración y autonomía se califican al final, en el cierre.</p>
     <div class="field">
-      <label>Observaciones libres (opcional, quedan en tus notas de esta sesión)</label>
-      <textarea id="observacionesLibres" placeholder="Ej: El equipo 2 tuvo dificultad para ponerse de acuerdo en el diseño inicial..."></textarea>
+      <label for="observacionesLibres">Notas de lo que observas (opcional)</label>
+      <textarea id="observacionesLibres" placeholder="Ej: El equipo 2 tuvo dificultad para ponerse de acuerdo en el diseño inicial...">${esc(state._observaciones || '')}</textarea>
+      <p class="field-hint">Estas notas son solo para ti durante la sesión.</p>
     </div>
-    <button class="btn btn-primary btn-block" id="btnNextStep">Continuar a Evidencia →</button>
+    ${accionesPaso('Continuar a Evidencia →')}
   `;
 }
 
 function pasoEvidencia(){
   return `
-    <div class="card-title">Paso 4 · Evidencia</div>
-    <p style="font-size:13px; color:var(--ink-600); margin-bottom:14px;">La carga de archivos (fotos, documentos) llega en el siguiente paso técnico del proyecto. Por ahora, describe la evidencia en texto — queda registrada igual.</p>
+    <h2 class="card-title">Paso 4 · Evidencia</h2>
+    <p class="paso-ayuda">Describe en pocas palabras qué produjo el grupo. Por ahora la evidencia se registra como texto (subir fotos llegará más adelante).</p>
     <div class="field">
-      <label>Descripción de la evidencia</label>
-      <textarea id="evidenciaDescripcion" placeholder="Ej: Prototipo funcional construido por el equipo 2, generó 1.2W en la prueba final."></textarea>
+      <label for="evidenciaDescripcion">Descripción de la evidencia</label>
+      <textarea id="evidenciaDescripcion" placeholder="Ej: Prototipo funcional construido por el equipo 2, generó 1.2W en la prueba final.">${esc(state._evidenciaDescripcion || '')}</textarea>
     </div>
-    <button class="btn btn-primary btn-block" style="margin-top:6px;" id="btnNextStep">Continuar a Cierre →</button>
+    ${accionesPaso('Continuar a Cierre →')}
   `;
 }
 
@@ -867,44 +882,49 @@ function pasoCierre(){
   const scaleLabels = {
     participacion:'¿Cómo fue la participación?',
     colaboracion:'¿Cómo fue la colaboración?',
-    autonomia:'¿Cómo fue la autodisciplina / autonomía observada?'
+    autonomia:'¿Cómo fue la autonomía (trabajo sin ayuda) del grupo?'
   };
+  const nivelTexto = { 1:'muy baja', 2:'baja', 3:'media', 4:'alta', 5:'muy alta' };
   const dificultades = ['Tiempo insuficiente','Falta de materiales','Conflicto en equipos','Dificultad técnica','Ninguna'];
 
   return `
-    <div class="card-title">Cierre de sesión de aula</div>
-    <p style="font-size:12px; color:var(--ink-600); margin-bottom:18px;">Este formulario toma menos de dos minutos.</p>
+    <h2 class="card-title">Paso 5 · Cierre de la sesión</h2>
+    <p class="paso-ayuda">Toma menos de dos minutos. Los campos con <span class="req">*</span> son obligatorios.</p>
 
     ${scales.map(key=>`
-      <div class="field">
-        <label>${scaleLabels[key]}</label>
-        <div class="scale-row" data-scale="${key}">
-          ${[1,2,3,4,5].map(n=>`<div class="scale-opt ${state.cierre[key]===n?'selected':''}" data-val="${n}">${n}</div>`).join('')}
+      <div class="field" id="campo_${key}">
+        <p class="field-label" id="lbl_${key}">${scaleLabels[key]} <span class="req" aria-hidden="true">*</span></p>
+        <div class="scale-row" data-scale="${key}" role="group" aria-labelledby="lbl_${key}">
+          ${[1,2,3,4,5].map(n=>`<button type="button" class="scale-opt ${state.cierre[key]===n?'selected':''}" data-val="${n}" aria-pressed="${state.cierre[key]===n}" aria-label="${n} de 5, ${nivelTexto[n]}">${n}</button>`).join('')}
         </div>
+        <div class="scale-anchors" aria-hidden="true"><span>1 = muy baja</span><span>5 = muy alta</span></div>
       </div>
     `).join('')}
 
-    <div class="field">
-      <label>¿Se cumplieron las metas SMART?</label>
-      <div class="choice-row" data-choice="metaSmart">
-        ${['Sí','Parcialmente','No'].map(v=>`<div class="choice-pill ${state.cierre.metaSmart===v?'selected':''}" data-val="${v}">${v}</div>`).join('')}
+    <div class="field" id="campo_metaSmart">
+      <p class="field-label" id="lbl_metaSmart">¿Se cumplió la meta SMART? <span class="req" aria-hidden="true">*</span></p>
+      <div class="choice-row" data-choice="metaSmart" role="group" aria-labelledby="lbl_metaSmart">
+        ${['Sí','Parcialmente','No'].map(v=>`<button type="button" class="choice-pill ${state.cierre.metaSmart===v?'selected':''}" data-val="${v}" aria-pressed="${state.cierre.metaSmart===v}">${v}</button>`).join('')}
       </div>
     </div>
 
     <div class="field">
-      <label>¿Cuál fue la principal dificultad?</label>
-      <div class="choice-row" data-choice="dificultad">
-        ${dificultades.map(v=>`<div class="choice-pill ${state.cierre.dificultad===v?'selected':''}" data-val="${v}">${v}</div>`).join('')}
+      <p class="field-label" id="lbl_dificultad">¿Cuál fue la principal dificultad? (opcional)</p>
+      <div class="choice-row" data-choice="dificultad" role="group" aria-labelledby="lbl_dificultad">
+        ${dificultades.map(v=>`<button type="button" class="choice-pill ${state.cierre.dificultad===v?'selected':''}" data-val="${v}" aria-pressed="${state.cierre.dificultad===v}">${v}</button>`).join('')}
       </div>
     </div>
 
     <div class="field">
-      <label>¿Qué debería ajustarse?</label>
-      <textarea id="ajusteText" placeholder="Campo abierto...">${esc(state.cierre.ajuste)}</textarea>
+      <label for="ajusteText">¿Qué ajustarías para la próxima sesión? (opcional)</label>
+      <textarea id="ajusteText" placeholder="Ej: Dar 10 minutos más para la prueba del prototipo.">${esc(state.cierre.ajuste)}</textarea>
     </div>
 
-    <div id="cierreErrorBox" style="display:none; color:#b0402c; font-size:12.5px; margin-bottom:12px;"></div>
-    <button class="btn btn-primary btn-block btn-lg" id="btnGuardarCierre">Guardar cierre de sesión</button>
+    <div id="cierreErrorBox" class="msg-error" role="alert" hidden></div>
+    <div class="flow-actions">
+      <button type="button" class="btn btn-secondary" id="btnPrevStep">← Atrás</button>
+      <button type="button" class="btn btn-primary btn-lg" id="btnGuardarCierre">Guardar cierre</button>
+    </div>
   `;
 }
 
@@ -915,17 +935,17 @@ function pasoConfirmacion(){
   const metaLabel = { SI:'Sí', PARCIALMENTE:'Parcialmente', NO:'No' }[resumen.metaSmartCumplida] || resumen.metaSmartCumplida;
   return `
     <div style="text-align:center; padding:30px 10px;">
-      <div style="font-size:40px; margin-bottom:12px;">✓</div>
-      <h2 style="font-family:var(--font-display); font-size:20px; color:var(--moss-900); margin-bottom:10px;">Cierre guardado correctamente</h2>
-      <p style="font-size:13px; color:var(--ink-600); max-width:420px; margin:0 auto 20px;">
-        Se actualizaron los indicadores correspondientes, se registró la evidencia y se evaluaron las reglas del asistente pedagógico.
+      <div class="ok-icon" aria-hidden="true">✓</div>
+      <h2 style="font-family:var(--font-display); font-size:20px; color:var(--moss-900); margin-bottom:10px;" tabindex="-1" id="tituloConfirmacion">Cierre guardado correctamente</h2>
+      <p style="font-size:14px; color:var(--ink-600); max-width:420px; margin:0 auto 20px;">
+        Se actualizaron los indicadores, se registró la evidencia y el asistente revisó la sesión.
       </p>
 
       <div class="card" style="text-align:left; max-width:460px; margin:0 auto 20px;">
         <div class="card-title">Lo registrado hoy</div>
-        <div class="ind-row"><div class="ind-top"><span class="ind-name">Participación</span><span class="ind-nums"><b>${resumen.participacion}</b>/5</span></div></div>
-        <div class="ind-row"><div class="ind-top"><span class="ind-name">Colaboración</span><span class="ind-nums"><b>${resumen.colaboracion}</b>/5</span></div></div>
-        <div class="ind-row"><div class="ind-top"><span class="ind-name">Autodisciplina</span><span class="ind-nums"><b>${resumen.autonomia}</b>/5</span></div></div>
+        <div class="ind-row"><div class="ind-top"><span class="ind-name">Participación</span><span class="ind-nums"><b>${esc(resumen.participacion)}</b>/5</span></div></div>
+        <div class="ind-row"><div class="ind-top"><span class="ind-name">Colaboración</span><span class="ind-nums"><b>${esc(resumen.colaboracion)}</b>/5</span></div></div>
+        <div class="ind-row"><div class="ind-top"><span class="ind-name">Autonomía</span><span class="ind-nums"><b>${esc(resumen.autonomia)}</b>/5</span></div></div>
         <div class="ind-row"><div class="ind-top"><span class="ind-name">Meta SMART</span><span class="ind-nums">${esc(metaLabel)}</span></div></div>
       </div>
 
@@ -934,13 +954,19 @@ function pasoConfirmacion(){
         <div class="assistant-msg">${esc(paraLaProximaSesion)}</div>
       </div>
 
-      <button class="btn btn-secondary" style="margin-top:22px;" id="btnVolverInicio">Volver a Mi implementación</button>
+      <button type="button" class="btn btn-secondary" style="margin-top:22px;" id="btnVolverInicio">Volver a Mi implementación</button>
     </div>
   `;
 }
 
-function emptyState(mensaje){
-  return `<div class="card" style="text-align:center; padding:40px 20px; color:var(--ink-600); font-size:13px;">${mensaje}</div>`;
+// Estado vacío con explicación y, si aplica, un siguiente paso.
+function emptyState(mensaje, ayuda='', accion=null){
+  return `<div class="card empty-state">
+    <div class="empty-icon" aria-hidden="true">○</div>
+    <p class="empty-title">${mensaje}</p>
+    ${ayuda ? `<p class="empty-help">${ayuda}</p>` : ''}
+    ${accion ? `<button type="button" class="btn btn-secondary" onclick="goto('${accion[1]}')">${accion[0]}</button>` : ''}
+  </div>`;
 }
 
 // ============================================================
@@ -993,12 +1019,12 @@ function screenActividades(){
   const estadoBadge = (e)=>({COMPLETADA:'badge-ok', EN_EJECUCION:'badge-info', REQUIERE_AJUSTE:'badge-danger'}[e] || 'badge-neutral');
   const estadoLabel = (e)=> etiqueta('estadoActividad', e);
 
-  if(!actividades.length) return `<div class="page-head"><h1>Actividades</h1></div>${emptyState('No hay actividades registradas todavía.')}`;
+  if(!actividades.length) return `<div class="page-head"><h1>Actividades</h1></div>${emptyState('No hay actividades registradas todavía.', state.role==='docente' ? 'Cuando la coordinación te asigne actividades, aparecerán aquí.' : '')}`;
 
   return `
     <div class="page-head"><h1>Actividades</h1><p>Cada actividad está vinculada a una fase y produce evidencias asociadas a indicadores.</p></div>
     <div class="card">
-      <table class="data-table">
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla (desliza para ver más)"><table class="data-table">
         <thead><tr><th>Actividad</th><th>Fase</th><th>Grupo</th><th>Fecha</th><th>Estado</th></tr></thead>
         <tbody>
           ${actividades.map(a=>`
@@ -1011,7 +1037,7 @@ function screenActividades(){
             </tr>
           `).join('')}
         </tbody>
-      </table>
+      </table></div>
     </div>
   `;
 }
@@ -1026,7 +1052,7 @@ function screenMiActividad(){
       <p style="font-size:13px; color:var(--ink-600); margin:8px 0 16px;">${esc(a.objetivo)}</p>
       <div class="card-title">Meta SMART</div>
       <p style="font-size:13px; line-height:1.7;">${esc(a.metaSmart || 'Sin definir todavía.')}</p>
-      <button class="btn btn-primary" style="margin-top:16px;" onclick="goto('bitacora')">Ir a mi bitácora SMART →</button>
+      <button type="button" class="btn btn-primary" style="margin-top:16px;" onclick="goto('bitacora')">Escribir en mi bitácora →</button>
     </div>
   `;
 }
@@ -1062,18 +1088,18 @@ function formularioCrearUsuario(rol, grupos){
     <div class="card section-gap" style="border:1px dashed var(--line); background:var(--paper-100);">
       <div class="card-title">Nuevo ${etiqueta}</div>
       <div class="grid grid-2">
-        <div class="field"><label>Nombre completo</label><input type="text" id="nuevoNombre" placeholder="Ej: Ana Torres"></div>
-        <div class="field"><label>Correo</label><input type="text" id="nuevoEmail" placeholder="ana.torres@aulaviva.edu.co"></div>
+        <div class="field"><label for="nuevoNombre">Nombre completo</label><input type="text" id="nuevoNombre" placeholder="Ej: Ana Torres" autocomplete="off"></div>
+        <div class="field"><label for="nuevoEmail">Correo</label><input type="email" id="nuevoEmail" placeholder="ana.torres@aulaviva.edu.co" autocomplete="off"></div>
       </div>
       ${rol==='ESTUDIANTE' ? `
       <div class="field">
-        <label>Grupo</label>
+        <label for="nuevoGrupo">Grupo</label>
         <select id="nuevoGrupo">
           <option value="">Selecciona un grupo</option>
           ${(grupos||[]).map(g=>`<option value="${g.id}">${esc(g.nombre)}</option>`).join('')}
         </select>
       </div>` : ''}
-      <div id="crearUsuarioError" style="display:none;color:#b0402c;font-size:12px;margin-bottom:10px;"></div>
+      <div id="crearUsuarioError" class="msg-error" role="alert" hidden></div>
       <div style="display:flex; gap:8px;">
         <button class="btn btn-primary" id="btnCrearUsuario" data-rol="${rol}">Crear ${etiqueta}</button>
         <button class="btn btn-secondary" id="btnCancelarCrear">Cancelar</button>
@@ -1092,10 +1118,10 @@ function screenDocentes(){
     ${state._crear.docente ? formularioCrearUsuario('DOCENTE') : ''}
     ${avisoPasswordGenerada()}
     <div class="card">
-      <table class="data-table">
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla (desliza para ver más)"><table class="data-table">
         <thead><tr><th>Docente</th><th>Correo</th><th>Estado</th></tr></thead>
         <tbody>${docentes.map(d=>`<tr><td style="font-weight:600;">${esc(d.nombre)}</td><td>${esc(d.email)}</td><td><span class="badge ${d.activo?'badge-ok':'badge-neutral'}"><span class="badge-dot-icon"></span>${d.activo?'Activo':'Inactivo'}</span></td></tr>`).join('') || '<tr><td colspan="3">Sin docentes registrados.</td></tr>'}</tbody>
-      </table>
+      </table></div>
     </div>
   `;
 }
@@ -1177,7 +1203,7 @@ function screenEvaluacion(){
       return `
       <div class="card section-gap">
         <div class="card-title">${label}</div>
-        <table class="data-table">
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla (desliza para ver más)"><table class="data-table">
           <thead><tr><th>Indicador</th><th>Línea base</th><th>Meta</th><th>Resultado actual</th></tr></thead>
           <tbody>
             ${items.length ? items.map(i=>`
@@ -1189,7 +1215,7 @@ function screenEvaluacion(){
               </tr>
             `).join('') : '<tr><td colspan="4">Sin indicadores en este nivel.</td></tr>'}
           </tbody>
-        </table>
+        </table></div>
       </div>`;
     }).join('')}
   `;
@@ -1201,11 +1227,11 @@ function screenEvaluacion(){
 function screenEvidencias(){
   const evidencias = state.cache.evidencias || [];
   const estadoBadge = (e)=>({VALIDADA:'badge-ok', EN_REVISION:'badge-info', PENDIENTE:'badge-warn', REQUIERE_CORRECCION:'badge-danger'}[e] || 'badge-neutral');
-  if(!evidencias.length) return `<div class="page-head"><h1>Evidencias</h1></div>${emptyState('No hay evidencias registradas todavía.')}`;
+  if(!evidencias.length) return `<div class="page-head"><h1>${state.screen==='mis-evidencias'?'Mis evidencias':'Evidencias'}</h1></div>${emptyState(state.screen==='mis-evidencias' ? 'Todavía no has entregado evidencias.' : 'No hay evidencias registradas todavía.', state.role==='docente' ? 'Las evidencias se registran al cerrar cada clase en "Mi clase de hoy".' : '')}`;
   return `
-    <div class="page-head"><h1>${state.screen==='evidencias-agregadas'?'Evidencias agregadas':'Evidencias'}</h1><p>Cada evidencia está relacionada con fase, actividad, grupo, indicador, responsable, fecha y tipo.</p></div>
+    <div class="page-head"><h1>${state.screen==='mis-evidencias'?'Mis evidencias':'Evidencias'}</h1><p>${state.screen==='mis-evidencias' ? 'Lo que has entregado y en qué estado está.' : state.role==='directivo' ? 'Vista de solo lectura de las evidencias del proyecto.' : 'Evidencias registradas por actividad y grupo, con su estado de revisión.'}</p></div>
     <div class="card">
-      <table class="data-table">
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla (desliza para ver más)"><table class="data-table">
         <thead><tr><th>Tipo</th><th>Actividad</th><th>Grupo</th><th>Fecha</th><th>Estado</th></tr></thead>
         <tbody>
           ${evidencias.map(e=>`
@@ -1218,7 +1244,7 @@ function screenEvidencias(){
             </tr>
           `).join('')}
         </tbody>
-      </table>
+      </table></div>
     </div>
   `;
 }
@@ -1278,20 +1304,22 @@ function screenAccionesMejora(){
 // PANTALLA: REPORTES
 // ============================================================
 function screenReportes(){
-  const reportesCsv = [
-    ['Indicadores','indicadores', {}], ['Evidencias','evidencias', {}],
+  const todos = [
+    ['Indicadores','indicadores','Valor actual y meta de cada indicador.'],
+    ['Evidencias','evidencias','Todas las evidencias con su actividad, grupo y estado.'],
+    ...(state.proyecto ? [['Riesgos','riesgos/'+state.proyecto.id,'Riesgos del proyecto con su nivel y responsable.']] : []),
+    ['Acciones de mejora','acciones-mejora','Problema, causa, acción y estado de cada mejora.'],
   ];
-  const reportesRiesgo = state.proyecto ? [['Riesgos','riesgos/'+state.proyecto.id, {}]] : [];
-  const reportesAcciones = [['Acciones de mejora','acciones-mejora', {}]];
-  const todos = [...reportesCsv, ...reportesRiesgo, ...reportesAcciones];
 
   return `
-    <div class="page-head"><h1>Reportes</h1><p>Descarga en CSV a partir de la información registrada. PDF y Excel llegan en una siguiente iteración técnica.</p></div>
+    <div class="page-head"><h1>${state.role==='directivo'?'Descargar informes':'Reportes'}</h1><p>Cada botón descarga un archivo CSV que se abre con Excel o Google Sheets. Los formatos PDF y Excel llegarán más adelante.</p></div>
+    <div id="reportesError" class="msg-error" role="alert" hidden></div>
     <div class="grid grid-3">
-      ${todos.map(([label,tipo])=>`
+      ${todos.map(([label,tipo,desc])=>`
         <div class="card">
-          <div style="font-weight:600; font-size:13.5px; margin-bottom:12px;">Reporte de ${label.toLowerCase()}</div>
-          <a class="btn btn-secondary btn-block" style="text-decoration:none; text-align:center;" href="${API.reportes.csvUrl(tipo)}" target="_blank" rel="noopener">Descargar CSV</a>
+          <h2 style="font-weight:600; font-size:15px; margin-bottom:6px;">${label}</h2>
+          <p class="stat-sub" style="margin-bottom:14px;">${desc}</p>
+          <button type="button" class="btn btn-secondary btn-block" data-reporte="${esc(tipo)}" data-archivo="reporte-${label.toLowerCase().replace(/ /g,'-')}.csv">⬇ Descargar ${label.toLowerCase()}</button>
         </div>
       `).join('')}
     </div>
@@ -1333,9 +1361,11 @@ function screenConfig(){
     <div class="grid grid-2">
       <div class="card">
         <div class="card-title">Datos del proyecto</div>
-        <div class="field"><label>Nombre del proyecto</label><input type="text" id="cfgNombre" value="${esc(p.nombre)}"></div>
-        <div class="field"><label>Población inicial</label><input type="text" id="cfgPoblacion" value="${esc(p.poblacionInicial)}"></div>
-        <button class="btn btn-primary" id="btnGuardarConfig">Guardar cambios</button>
+        <div class="field"><label for="cfgNombre">Nombre del proyecto</label><input type="text" id="cfgNombre" value="${esc(p.nombre)}"></div>
+        <div class="field"><label for="cfgPoblacion">Población inicial</label><input type="text" id="cfgPoblacion" value="${esc(p.poblacionInicial)}"></div>
+        <div id="configError" class="msg-error" role="alert" hidden></div>
+        <div id="configOk" class="msg-ok" role="status" hidden></div>
+        <button type="button" class="btn btn-primary" id="btnGuardarConfig">Guardar cambios</button>
       </div>
       <div class="card">
         <div class="card-title">Fases y actividades</div>
@@ -1352,20 +1382,35 @@ function screenConfig(){
 function screenBitacoraSmart(){
   const b = state.cache.bitacora || {};
   const fields = [
-    ['objetivo','Mi objetivo'], ['medicion','¿Cómo mediré el logro?'], ['acciones','¿Qué acciones realizaré?'],
-    ['recursos','¿Qué recursos necesito?'], ['dificultades','¿Qué dificultades encontré?'],
-    ['aprendizajes','¿Qué aprendí?'], ['ajustes','¿Qué debo ajustar?'], ['evidencia','¿Qué evidencia tengo?'],
+    ['objetivo','Mi objetivo', 'Ej: Hablar al menos una vez en cada clase.'],
+    ['medicion','¿Cómo sabré que lo logré?', 'Ej: Lo anoto al final de cada clase.'],
+    ['acciones','¿Qué voy a hacer para lograrlo?', 'Ej: Preparar una pregunta antes de la clase.'],
+    ['recursos','¿Qué necesito?', 'Ej: La guía del reto, ayuda de mi equipo.'],
+    ['dificultades','¿Qué se me dificultó?', ''],
+    ['aprendizajes','¿Qué aprendí?', ''],
+    ['ajustes','¿Qué voy a cambiar?', ''],
+    ['evidencia','¿Qué prueba tengo de mi avance?', 'Ej: Foto del prototipo, mis notas.'],
   ];
   return `
-    <div class="page-head"><h1>Mi bitácora SMART</h1></div>
+    <div class="page-head"><h1>Mi bitácora SMART</h1><p>Escribe tu meta y cómo vas avanzando. Puedes completarla poco a poco: lo que guardes queda para la próxima vez.</p></div>
     <div class="card">
-      ${fields.map(([key,label])=>`
+      <h2 class="card-title">Mi meta</h2>
+      ${fields.slice(0,4).map(([key,label,ph])=>`
         <div class="field">
-          <label>${label}</label>
-          <textarea id="bit_${key}">${esc(b[key] || '')}</textarea>
+          <label for="bit_${key}">${label}</label>
+          <textarea id="bit_${key}" placeholder="${ph}">${esc(b[key] || '')}</textarea>
         </div>
       `).join('')}
-      <button class="btn btn-primary" id="btnGuardarBitacora">Guardar bitácora</button>
+      <h2 class="card-title" style="margin-top:22px;">Cómo me fue</h2>
+      ${fields.slice(4).map(([key,label,ph])=>`
+        <div class="field">
+          <label for="bit_${key}">${label}</label>
+          <textarea id="bit_${key}" placeholder="${ph}">${esc(b[key] || '')}</textarea>
+        </div>
+      `).join('')}
+      <div id="bitacoraError" class="msg-error" role="alert" hidden></div>
+      <div id="bitacoraOk" class="msg-ok" role="status" hidden></div>
+      <button type="button" class="btn btn-primary btn-block-mobile" id="btnGuardarBitacora">Guardar bitácora</button>
     </div>
   `;
 }
@@ -1376,7 +1421,7 @@ function screenBitacoraDocenteVista(){
   return `
     <div class="page-head"><h1>Bitácoras SMART</h1><p>Grupo ${esc(d.grupo.nombre)} — última actualización por estudiante.</p></div>
     <div class="card">
-      <table class="data-table">
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla (desliza para ver más)"><table class="data-table">
         <thead><tr><th>Estudiante</th><th>Última actualización</th><th>Estado</th></tr></thead>
         <tbody>
           ${d.resumen.map(r=>`
@@ -1387,7 +1432,7 @@ function screenBitacoraDocenteVista(){
             </tr>
           `).join('')}
         </tbody>
-      </table>
+      </table></div>
     </div>
   `;
 }
@@ -1395,23 +1440,34 @@ function screenBitacoraDocenteVista(){
 function screenRetroalimentacion(){
   const r = state.cache.retro;
   return `
-    <div class="page-head"><h1>Mi retroalimentación</h1><p>Comentarios de tu docente sobre tu última evidencia revisada.</p></div>
+    <div class="page-head"><h1>Comentarios recibidos</h1><p>Estado de tu última evidencia revisada por tu docente.</p></div>
     <div class="card">
       ${r ? `
       <div class="assistant-box">
         <div class="assistant-label">✎ Tu evidencia: ${etiqueta('tipoEvidencia', r.tipo)} · ${formatDate(r.fecha)}</div>
         <div class="assistant-msg"><b>Estado: ${etiqueta('estadoEvidencia', r.estado)}.</b> ${esc(r.descripcion || 'Sin comentario adicional.')}</div>
-      </div>` : emptyState('Aún no tienes evidencias revisadas por tu docente.')}
+      </div>` : emptyState('Aún no tienes evidencias revisadas.', 'Cuando tu docente revise una evidencia tuya, verás aquí si fue aprobada o si debes corregir algo.', ['Ver mis evidencias','mis-evidencias'])}
     </div>
   `;
 }
 
 function screenNotificaciones(){
   const notifs = state.cache.notificaciones || [];
-  if(!notifs.length) return `<div class="page-head"><h1>Notificaciones</h1></div>${emptyState('No tienes notificaciones.')}`;
+  if(!notifs.length) return `<div class="page-head"><h1>Notificaciones</h1></div>${emptyState('No tienes notificaciones.', 'Aquí aparecerán los avisos del asistente: actividades próximas, evidencias por revisar y alertas.')}`;
+  const sinLeer = notifs.filter(n=>!n.leida).length;
   return `
-    <div class="page-head"><h1>Notificaciones</h1><button class="btn btn-ghost" id="btnMarcarTodasLeidas">Marcar todas como leídas</button></div>
-    ${notifs.map(n=>`<div class="alert-item ${n.nivel==='ALTA'?'alta':''}" style="${n.leida?'opacity:.55;':''}">⚠ ${esc(n.mensaje)}</div>`).join('')}
+    <div class="page-head page-head-row">
+      <div><h1>Notificaciones</h1><p>${sinLeer ? `Tienes ${sinLeer} sin leer.` : 'Estás al día: todas están leídas.'}</p></div>
+      ${sinLeer ? `<button type="button" class="btn btn-secondary" id="btnMarcarTodasLeidas">✓ Marcar todas como leídas</button>` : ''}
+    </div>
+    <div id="notifError" class="msg-error" role="alert" hidden></div>
+    <ul class="lista-limpia">
+    ${notifs.map(n=>`<li class="alert-item ${n.nivel==='ALTA'?'alta':''} ${n.leida?'leida':''}">
+      <span aria-hidden="true">${n.leida?'✓':'⚠'}</span>
+      <span class="alert-text">${n.leida?'<span class="sr-only">Leída: </span>':''}${esc(n.mensaje)}</span>
+      ${n.leida ? '' : `<button type="button" class="btn-link" data-leer="${esc(n.id)}">Marcar como leída</button>`}
+    </li>`).join('')}
+    </ul>
   `;
 }
 
@@ -1426,17 +1482,21 @@ function screenPerfil(){
     <div class="grid grid-2">
       <div class="card">
         <div class="card-title">Datos de la cuenta</div>
-        <div class="field"><label>Nombre</label><input type="text" value="${esc(u.nombre)}" disabled></div>
-        <div class="field"><label>Correo</label><input type="text" value="${esc(u.email)}" disabled></div>
-        <div class="field"><label>Rol</label><input type="text" value="${rolLabel}" disabled></div>
+        <dl class="datos-cuenta">
+          <dt>Nombre</dt><dd>${esc(u.nombre)}</dd>
+          <dt>Correo</dt><dd>${esc(u.email)}</dd>
+          <dt>Rol</dt><dd>${esc(rolLabel)}</dd>
+        </dl>
+        <p class="field-hint">Si algún dato está mal, pide a la coordinación que lo corrija.</p>
+        <button type="button" class="btn btn-secondary" style="margin-top:16px;" onclick="cerrarSesion()">↪ Cerrar sesión</button>
       </div>
       <div class="card">
         <div class="card-title">Cambiar contraseña</div>
-        <div class="field"><label>Contraseña actual</label><input type="password" id="pwActual" placeholder="••••••••" autocomplete="current-password"></div>
-        <div class="field"><label>Contraseña nueva</label><input type="password" id="pwNueva" placeholder="Mínimo 8 caracteres" autocomplete="new-password"></div>
-        <div class="field"><label>Confirmar contraseña nueva</label><input type="password" id="pwConfirmar" placeholder="Repite la contraseña nueva" autocomplete="new-password"></div>
-        <div id="perfilError" style="display:none;color:#b0402c;font-size:12px;margin-bottom:10px;"></div>
-        <div id="perfilOk" style="display:none;color:var(--moss-500);font-size:12px;margin-bottom:10px;">Contraseña actualizada correctamente.</div>
+        <div class="field"><label for="pwActual">Contraseña actual</label><input type="password" id="pwActual" autocomplete="current-password"></div>
+        <div class="field"><label for="pwNueva">Contraseña nueva</label><input type="password" id="pwNueva" autocomplete="new-password" aria-describedby="pwAyuda"><p class="field-hint" id="pwAyuda">Mínimo 8 caracteres.</p></div>
+        <div class="field"><label for="pwConfirmar">Repite la contraseña nueva</label><input type="password" id="pwConfirmar" autocomplete="new-password"></div>
+        <div id="perfilError" class="msg-error" role="alert" hidden></div>
+        <div id="perfilOk" class="msg-ok" role="status" hidden></div>
         <button class="btn btn-primary" id="btnCambiarPassword">Actualizar contraseña</button>
       </div>
     </div>
@@ -1527,16 +1587,20 @@ function screenDashboardEjecutivo(){
 function screenEstudianteInicio(){
   const d = state.cache.inicio;
   if(!d) return emptyState('Aún no hay datos para mostrar.');
-  const actividadActual = d.actividades.find(a=>a.estado==='EN_EJECUCION') || d.actividades[0];
+  // Misma regla que "Mi actividad": la que está en curso, si no la próxima.
+  const actividadActual = d.actividades.find(a=>a.estado==='EN_EJECUCION')
+    || d.actividades.find(a=>['NO_INICIADA','PROGRAMADA'].includes(a.estado))
+    || d.actividades[0];
+  const primerNombre = esc((state.usuario.nombre||'').split(' ')[0]);
   return `
-    <div class="page-head"><h1>Hola 👋</h1><p>Este es tu espacio en Aula Viva Co-Creada.</p></div>
+    <div class="page-head"><h1>Hola${primerNombre ? ', '+primerNombre : ''} 👋</h1><p>Este es tu espacio en Aula Viva Co-Creada.</p></div>
     <div class="card section-gap">
       <div class="card-title">Actividad actual</div>
       ${actividadActual ? `
         <h3 style="font-family:var(--font-display); font-size:17px; color:var(--moss-900);">${esc(actividadActual.nombre)}</h3>
         <p style="font-size:12.5px; color:var(--ink-600); margin:6px 0 12px;">${formatDate(actividadActual.fechaProgramada)}</p>
         <button class="btn btn-primary" onclick="goto('mi-actividad')">Ver mi actividad →</button>
-      ` : '<p style="font-size:12.5px;color:var(--ink-600);">No tienes actividades asignadas todavía.</p>'}
+      ` : '<p style="font-size:14px;color:var(--ink-600);">Todavía no tienes actividades. Tu docente las publicará aquí.</p>'}
     </div>
     <div class="grid grid-2">
       <div class="card">
@@ -1545,9 +1609,9 @@ function screenEstudianteInicio(){
         <button class="btn btn-ghost" onclick="goto('bitacora')">Ver mi bitácora →</button>
       </div>
       <div class="card">
-        <div class="card-title">Mi retroalimentación</div>
-        <p style="font-size:12.5px; line-height:1.6; color:var(--ink-600);">Revisa los comentarios de tu docente.</p>
-        <button class="btn btn-ghost" onclick="goto('retro')">Ver retroalimentación →</button>
+        <div class="card-title">Comentarios recibidos</div>
+        <p style="font-size:14px; line-height:1.6; color:var(--ink-600);">Mira el estado de tu última evidencia revisada.</p>
+        <button class="btn btn-ghost" onclick="goto('retro')">Ver comentarios →</button>
       </div>
     </div>
   `;
@@ -1558,8 +1622,10 @@ function screenEstudianteInicio(){
 // ============================================================
 function mostrarErrorEnCaja(id, mensaje){
   const box = document.getElementById(id);
-  if(box){ box.textContent = mensaje; box.style.display = 'block'; }
+  if(box){ box.textContent = mensaje; box.hidden = false; box.style.display = 'block'; }
 }
+function ocultarCaja(id){ const box = document.getElementById(id); if(box){ box.hidden = true; box.style.display = 'none'; } }
+function horaActual(){ return new Date().toLocaleTimeString('es-CO', {hour:'numeric', minute:'2-digit'}); }
 
 function bindScreenEvents(){
   const btnIrHoy = document.getElementById('btnIrHoy');
@@ -1569,40 +1635,78 @@ function bindScreenEvents(){
   const btnComenzar = document.getElementById('btnComenzar');
   if(btnComenzar) btnComenzar.onclick = async ()=>{
     btnComenzar.disabled = true; btnComenzar.textContent = 'Iniciando…';
+    state._avisoFlujo = null;
     try{
       await API.actividades.iniciar(state.cache.actividadHoy.id);
-    }catch(err){ console.warn('No se pudo marcar la actividad como iniciada:', err.message); }
+    }catch(err){
+      // No bloquea la clase, pero ahora el docente se entera en lugar de solo la consola.
+      state._avisoFlujo = 'No se pudo marcar la actividad como iniciada en el servidor (' + (err.message || 'error') + '). Puedes continuar: el cierre se guardará igual.';
+    }
     state.flowStep = 1;
     renderScreen();
   };
 
+  // Lista de preparación: se actualiza solo la casilla tocada (sin redibujar la
+  // pantalla), así el foco del teclado no se pierde.
   document.querySelectorAll('[data-check]').forEach(item=>{
-    item.onclick = ()=>{ state.checklist[item.dataset.check] = !state.checklist[item.dataset.check]; renderScreen(); };
+    item.onclick = ()=>{
+      const key = item.dataset.check;
+      state.checklist[key] = !state.checklist[key];
+      item.setAttribute('aria-checked', String(state.checklist[key]));
+      item.querySelector('.check-box').classList.toggle('checked', state.checklist[key]);
+      const listos = Object.values(state.checklist).every(Boolean);
+      const next = document.getElementById('btnNextStep');
+      if(next){ next.disabled = !listos; }
+      const ayuda = document.getElementById('ayudaPaso');
+      if(ayuda) ayuda.hidden = listos;
+    };
   });
 
-  const btnNext = document.getElementById('btnNextStep');
-  if(btnNext) btnNext.onclick = ()=>{
-    if(state.flowStep===3){
-      const obs = document.getElementById('observacionesLibres');
-      if(obs) state._observaciones = obs.value;
-    }
-    if(state.flowStep===4){
-      const ev = document.getElementById('evidenciaDescripcion');
-      state._evidenciaDescripcion = ev ? ev.value : '';
-    }
-    state.flowStep++;
+  // Guarda lo escrito en el paso actual antes de moverse (adelante o atrás).
+  const guardarTextosPaso = ()=>{
+    const obs = document.getElementById('observacionesLibres');
+    if(obs) state._observaciones = obs.value;
+    const ev = document.getElementById('evidenciaDescripcion');
+    if(ev) state._evidenciaDescripcion = ev.value;
+    const aj = document.getElementById('ajusteText');
+    if(aj) state.cierre.ajuste = aj.value;
+  };
+  const irAPaso = (n)=>{
+    guardarTextosPaso();
+    state._avisoFlujo = null;
+    if(n < 1){ state.flowStep = 0; renderScreen(); return; }
+    state.flowStep = n;
     renderScreen();
+    const card = document.getElementById('flujoCard');
+    const titulo = card && card.querySelector('h2');
+    if(titulo){ titulo.setAttribute('tabindex','-1'); titulo.focus(); }
   };
 
+  const btnNext = document.getElementById('btnNextStep');
+  if(btnNext) btnNext.onclick = ()=> irAPaso(state.flowStep + 1);
+  const btnPrev = document.getElementById('btnPrevStep');
+  if(btnPrev) btnPrev.onclick = ()=> irAPaso(state.flowStep - 1);
+
+  // Escalas y opciones: actualización en el lugar, sin perder lo escrito en
+  // "¿Qué ajustarías?" (antes cada clic redibujaba y borraba ese texto).
+  const marcarSeleccion = (row, opt)=>{
+    row.querySelectorAll('button').forEach(b=>{
+      const sel = b === opt;
+      b.classList.toggle('selected', sel);
+      b.setAttribute('aria-pressed', String(sel));
+    });
+    const campo = row.closest('.field');
+    if(campo) campo.classList.remove('field-invalid');
+  };
   document.querySelectorAll('[data-scale]').forEach(row=>{
     row.querySelectorAll('.scale-opt').forEach(opt=>{
-      opt.onclick = ()=>{ state.cierre[row.dataset.scale] = parseInt(opt.dataset.val); renderScreen(); };
+      opt.onclick = ()=>{ state.cierre[row.dataset.scale] = parseInt(opt.dataset.val); marcarSeleccion(row, opt); };
     });
   });
 
   document.querySelectorAll('[data-choice]').forEach(row=>{
     row.querySelectorAll('.choice-pill').forEach(opt=>{
-      opt.onclick = ()=>{ state.cierre[row.dataset.choice] = opt.dataset.val; renderScreen(); };
+      opt.onclick = ()=>{ state.cierre[row.dataset.choice] = opt.dataset.val; marcarSeleccion(row, opt); };
     });
   });
 
@@ -1612,8 +1716,14 @@ function bindScreenEvents(){
     const ajusteEl = document.getElementById('ajusteText');
     state.cierre.ajuste = ajusteEl ? ajusteEl.value : '';
 
-    if(!state.cierre.participacion || !state.cierre.colaboracion || !state.cierre.autonomia || !state.cierre.metaSmart){
-      mostrarErrorEnCaja('cierreErrorBox', 'Completa las tres escalas y si se cumplieron las metas SMART antes de guardar.');
+    const nombresCampos = { participacion:'participación', colaboracion:'colaboración', autonomia:'autonomía', metaSmart:'meta SMART' };
+    const faltan = Object.keys(nombresCampos).filter(k=>!state.cierre[k]);
+    document.querySelectorAll('.field-invalid').forEach(f=>f.classList.remove('field-invalid'));
+    if(faltan.length){
+      faltan.forEach(k=>{ const f = document.getElementById('campo_'+k); if(f) f.classList.add('field-invalid'); });
+      mostrarErrorEnCaja('cierreErrorBox', 'Falta responder: ' + faltan.map(k=>nombresCampos[k]).join(', ') + '.');
+      const primero = document.querySelector('#campo_'+faltan[0]+' button');
+      if(primero) primero.focus();
       return;
     }
 
@@ -1633,10 +1743,13 @@ function bindScreenEvents(){
       const resultado = await API.cierresSesion.crear(dto);
       state.cache.ultimoCierre = resultado;
       state.flowStep = 6;
+      state._observaciones = ''; state._evidenciaDescripcion = '';
       renderScreen();
+      const t = document.getElementById('tituloConfirmacion'); if(t) t.focus();
+      onNuevaNotificacion();
     }catch(err){
       mostrarErrorEnCaja('cierreErrorBox', err.message || 'No se pudo guardar el cierre de sesión.');
-      btnGuardar.disabled = false; btnGuardar.textContent = 'Guardar cierre de sesión';
+      btnGuardar.disabled = false; btnGuardar.textContent = 'Guardar cierre';
     }
   };
 
@@ -1666,8 +1779,15 @@ function bindScreenEvents(){
       if(elx) dto[k] = elx.value;
     });
     btnGuardarBitacora.disabled = true; btnGuardarBitacora.textContent = 'Guardando…';
-    try{ await API.bitacoras.guardar(dto); btnGuardarBitacora.textContent = 'Guardado ✓'; }
-    catch(err){ alert(err.message || 'No se pudo guardar la bitácora.'); btnGuardarBitacora.disabled = false; btnGuardarBitacora.textContent = 'Guardar bitácora'; }
+    ocultarCaja('bitacoraError'); ocultarCaja('bitacoraOk');
+    try{
+      await API.bitacoras.guardar(dto);
+      state.cache.bitacora = { ...(state.cache.bitacora||{}), ...dto };
+      mostrarErrorEnCaja('bitacoraOk', `✓ Bitácora guardada a las ${horaActual()}.`);
+    }catch(err){
+      mostrarErrorEnCaja('bitacoraError', err.message || 'No se pudo guardar la bitácora. Lo que escribiste sigue aquí; inténtalo de nuevo.');
+    }
+    btnGuardarBitacora.disabled = false; btnGuardarBitacora.textContent = 'Guardar bitácora';
   };
 
   const btnGuardarConfig = document.getElementById('btnGuardarConfig');
@@ -1675,16 +1795,53 @@ function bindScreenEvents(){
     const nombre = document.getElementById('cfgNombre').value;
     const poblacionInicial = document.getElementById('cfgPoblacion').value;
     btnGuardarConfig.disabled = true;
+    ocultarCaja('configError'); ocultarCaja('configOk');
     try{
       await API.proyectos.actualizar(state.proyecto.id, { nombre, poblacionInicial });
       await bootstrapProyecto();
-      btnGuardarConfig.textContent = 'Guardado ✓';
-    }catch(err){ alert(err.message || 'No se pudo guardar la configuración.'); }
+      mostrarErrorEnCaja('configOk', `✓ Cambios guardados a las ${horaActual()}.`);
+    }catch(err){ mostrarErrorEnCaja('configError', err.message || 'No se pudo guardar la configuración.'); }
     btnGuardarConfig.disabled = false;
   };
 
   const btnMarcarTodas = document.getElementById('btnMarcarTodasLeidas');
-  if(btnMarcarTodas) btnMarcarTodas.onclick = async ()=>{ await API.notificaciones.marcarTodasLeidas(); recargarPantallaActual(); };
+  if(btnMarcarTodas) btnMarcarTodas.onclick = async ()=>{
+    btnMarcarTodas.disabled = true;
+    try{
+      await API.notificaciones.marcarTodasLeidas();
+      state.notifNoLeidas = 0; actualizarCampana();
+      recargarPantallaActual();
+    }catch(err){ btnMarcarTodas.disabled = false; mostrarErrorEnCaja('notifError', err.message); }
+  };
+
+  document.querySelectorAll('[data-leer]').forEach(b=>{
+    b.onclick = async ()=>{
+      b.disabled = true;
+      try{
+        await API.notificaciones.marcarLeida(b.dataset.leer);
+        const n = (state.cache.notificaciones||[]).find(x=>x.id===b.dataset.leer); if(n) n.leida = true;
+        state.notifNoLeidas = Math.max(0, (state.notifNoLeidas||1) - 1); actualizarCampana();
+        renderScreen();
+      }catch(err){ b.disabled = false; mostrarErrorEnCaja('notifError', err.message); }
+    };
+  });
+
+  // Reportes: descarga autenticada con aviso de progreso y de error.
+  document.querySelectorAll('[data-reporte]').forEach(b=>{
+    b.onclick = async ()=>{
+      const original = b.textContent;
+      b.disabled = true; b.textContent = 'Preparando archivo…';
+      ocultarCaja('reportesError');
+      try{
+        await API.reportes.descargarCsv(b.dataset.reporte, b.dataset.archivo);
+        b.textContent = '✓ Descargado';
+        setTimeout(()=>{ b.textContent = original; b.disabled = false; }, 2500);
+      }catch(err){
+        mostrarErrorEnCaja('reportesError', err.message || 'No se pudo descargar el reporte.');
+        b.textContent = original; b.disabled = false;
+      }
+    };
+  });
 
   // Crear usuario (docente/estudiante) desde coordinación.
   const btnMostrarCrearDocente = document.getElementById('btnMostrarCrearDocente');
@@ -1728,18 +1885,18 @@ function bindScreenEvents(){
     const actual = document.getElementById('pwActual').value;
     const nueva = document.getElementById('pwNueva').value;
     const confirmar = document.getElementById('pwConfirmar').value;
-    document.getElementById('perfilOk').style.display = 'none';
+    ocultarCaja('perfilOk');
 
     if(!actual || !nueva || !confirmar){ mostrarErrorEnCaja('perfilError', 'Completa los tres campos.'); return; }
     if(nueva.length < 8){ mostrarErrorEnCaja('perfilError', 'La contraseña nueva debe tener al menos 8 caracteres.'); return; }
     if(nueva !== confirmar){ mostrarErrorEnCaja('perfilError', 'La confirmación no coincide con la contraseña nueva.'); return; }
 
-    document.getElementById('perfilError').style.display = 'none';
+    ocultarCaja('perfilError');
     btnCambiarPassword.disabled = true; btnCambiarPassword.textContent = 'Actualizando…';
     try{
       await API.usuarios.cambiarPassword(state.usuario.id, actual, nueva);
       ['pwActual','pwNueva','pwConfirmar'].forEach(id=> document.getElementById(id).value = '');
-      document.getElementById('perfilOk').style.display = 'block';
+      mostrarErrorEnCaja('perfilOk', '✓ Contraseña actualizada correctamente.');
     }catch(err){
       mostrarErrorEnCaja('perfilError', err.message || 'No se pudo actualizar la contraseña.');
     }

@@ -59,21 +59,45 @@ const NAV = {
 function el(html){ const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstChild; }
 function $(sel, root=document){ return root.querySelector(sel); }
 
+// Escapa texto que viene del servidor antes de meterlo en innerHTML: evita que
+// un nombre o una descripción con "<" rompa la pantalla (o inyecte código).
+const ESC_MAP = { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' };
+function esc(valor){ return valor === null || valor === undefined ? '' : String(valor).replace(/[&<>"']/g, c=>ESC_MAP[c]); }
+
+// ------------------------------------------------------------
+// Etiquetas en español para los valores técnicos del backend.
+// La API sigue enviando y recibiendo los mismos códigos; solo cambia lo que se muestra.
+// ------------------------------------------------------------
+const ETIQUETAS = {
+  estadoActividad: { NO_INICIADA:'No iniciada', PROGRAMADA:'Programada', EN_EJECUCION:'En curso', COMPLETADA:'Completada', REQUIERE_AJUSTE:'Requiere ajuste', CANCELADA:'Cancelada' },
+  estadoEvidencia: { PENDIENTE:'Pendiente', REGISTRADA:'Registrada', EN_REVISION:'En revisión', VALIDADA:'Aprobada', REQUIERE_CORRECCION:'Debe corregirse' },
+  tipoEvidencia: { FOTOGRAFIA:'Fotografía', DOCUMENTO:'Documento', VIDEO:'Video', PRODUCTO:'Producto', ENCUESTA:'Encuesta', RUBRICA:'Rúbrica', BITACORA:'Bitácora', REGISTRO_ASISTENCIA:'Registro de asistencia', OBSERVACION:'Observación' },
+  estadoAccion: { PROPUESTA:'Propuesta', APROBADA:'Aprobada', EN_EJECUCION:'En curso', COMPLETADA:'Completada', VERIFICADA:'Verificada' },
+  nivelRiesgo: { BAJO:'Bajo', MEDIO:'Medio', ALTO:'Alto', CRITICO:'Crítico' },
+  probImpacto: { BAJA:'baja', MEDIA:'media', ALTA:'alta' },
+  fuente: { REGISTRO_DOCENTE:'Registro del docente', BITACORA_SMART:'Bitácora SMART', ENCUESTA:'Encuesta', RUBRICA:'Rúbrica', LISTA_CHEQUEO:'Lista de chequeo', PRODUCTO_ESTUDIANTIL:'Producto de estudiantes', GRUPO_FOCAL:'Grupo focal', OBSERVACION:'Observación', REGISTRO_INSTITUCIONAL:'Registro institucional' },
+  metaSmart: { SI:'Sí', PARCIALMENTE:'Parcialmente', NO:'No' },
+};
+function etiqueta(grupo, valor){ return esc((ETIQUETAS[grupo] && ETIQUETAS[grupo][valor]) || valor || '—'); }
+
 function formatDate(iso){
   if(!iso) return '—';
   const d = typeof iso === 'string' ? new Date(iso) : iso;
   if(isNaN(d)) return '—';
   return d.toLocaleDateString('es-CO', {day:'2-digit', month:'long', year:'numeric'});
 }
+// "PM" = pendiente de medición (sección 36): se muestra en palabras para que se entienda sin manual.
+const PM_TAG = '<span class="pm-tag" title="PM: pendiente de medición. Todavía no hay un dato registrado.">Pendiente</span>';
 function pm(valor, sufijo=''){
   // Nunca se sustituye un dato faltante por 0 (sección 36 de la especificación).
-  return (valor === null || valor === undefined) ? '<span class="pm-tag">PM</span>' : `${valor}${sufijo}`;
+  return (valor === null || valor === undefined) ? PM_TAG : `${valor}${sufijo}`;
 }
 function fmtVal(valor, unidad){
   // Igual que pm(), pero inserta un espacio antes de la unidad salvo que
   // sea un símbolo pegado como "%" (ej. "3.6 escala 1-5" vs "76%").
-  if(valor === null || valor === undefined) return '<span class="pm-tag">PM</span>';
+  if(valor === null || valor === undefined) return PM_TAG;
   if(!unidad) return String(valor);
+  unidad = esc(unidad);
   const sep = unidad.trim().startsWith('%') ? '' : ' ';
   return `${valor}${sep}${unidad}`;
 }
@@ -532,7 +556,7 @@ function screenDocenteInicio(){
   return `
     <div class="page-head">
       <h1>Mi implementación</h1>
-      <p>Hola, ${state.usuario.nombre}. Este es el estado actual de tu implementación en Aula Viva Co-Creada.</p>
+      <p>Hola, ${esc(state.usuario.nombre)}. Este es el estado actual de tu implementación en Aula Viva Co-Creada.</p>
     </div>
 
     <div class="grid grid-4 section-gap">
@@ -564,7 +588,7 @@ function screenDocenteInicio(){
           <div class="card-title">¿Qué hago ahora?</div>
           <div class="assistant-box">
             <div class="assistant-label"><span class="assistant-pulse"></span>Recomendación del asistente</div>
-            <div class="assistant-msg">${d.recomendacion?.mensaje || 'No hay recomendaciones en este momento.'}</div>
+            <div class="assistant-msg">${esc(d.recomendacion?.mensaje || 'No hay recomendaciones en este momento.')}</div>
           </div>
           <button class="btn btn-primary" style="margin-top:14px;" id="btnIrHoy">Ir a Hoy en Aula Viva →</button>
         </div>
@@ -572,7 +596,7 @@ function screenDocenteInicio(){
         ${d.tendencia ? `
         <div class="card">
           <div class="card-title">¿Qué está pasando?</div>
-          <p style="font-size:13.5px; line-height:1.6; color:var(--ink-900);">${d.tendencia.mensaje}</p>
+          <p style="font-size:13.5px; line-height:1.6; color:var(--ink-900);">${esc(d.tendencia.mensaje)}</p>
         </div>` : ''}
       </div>
 
@@ -580,7 +604,7 @@ function screenDocenteInicio(){
         <div class="card section-gap">
           <div class="card-title">Alertas</div>
           ${d.notifs.length
-            ? d.notifs.map(n=>`<div class="alert-item ${n.nivel==='ALTA'?'alta':''}">⚠ ${n.mensaje}</div>`).join('')
+            ? d.notifs.map(n=>`<div class="alert-item ${n.nivel==='ALTA'?'alta':''}">⚠ ${esc(n.mensaje)}</div>`).join('')
             : `<p style="font-size:12.5px; color:var(--ink-600);">No tienes alertas pendientes.</p>`}
         </div>
       </div>
@@ -611,25 +635,25 @@ function screenHoyEnAulaViva(){
     <div class="card">
       <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:16px;">
         <div>
-          <span class="badge badge-info"><span class="badge-dot-icon"></span>Fase ${a.fase.numero} · ${a.fase.nombre}</span>
-          <h2 style="font-family:var(--font-display); font-size:20px; margin-top:10px; color:var(--moss-900);">${a.nombre}</h2>
-          <div class="stat-sub" style="margin-top:4px;">Grupo ${a.grupo?.nombre||'—'} · ${formatDate(a.fechaProgramada)} ${a.duracion?'· '+a.duracion:''}</div>
+          <span class="badge badge-info"><span class="badge-dot-icon"></span>Fase ${a.fase.numero} · ${esc(a.fase.nombre)}</span>
+          <h2 style="font-family:var(--font-display); font-size:20px; margin-top:10px; color:var(--moss-900);">${esc(a.nombre)}</h2>
+          <div class="stat-sub" style="margin-top:4px;">Grupo ${esc(a.grupo?.nombre||'—')} · ${formatDate(a.fechaProgramada)} ${a.duracion?'· '+a.duracion:''}</div>
         </div>
       </div>
 
-      <p style="font-size:13.5px; line-height:1.6; margin-bottom:18px;"><b>Objetivo:</b> ${a.objetivo}</p>
+      <p style="font-size:13.5px; line-height:1.6; margin-bottom:18px;"><b>Objetivo:</b> ${esc(a.objetivo)}</p>
 
       <div class="grid grid-2 section-gap">
         <div>
           <div class="card-title">Recursos</div>
           <ul style="font-size:12.5px; line-height:1.9; padding-left:18px; color:var(--ink-900);">
-            ${(a.recursos||[]).map(r=>`<li>${r}</li>`).join('') || '<li>Sin recursos configurados</li>'}
+            ${(a.recursos||[]).map(r=>`<li>${esc(r)}</li>`).join('') || '<li>Sin recursos configurados</li>'}
           </ul>
         </div>
         <div>
           <div class="card-title">Roles</div>
           <ul style="font-size:12.5px; line-height:1.9; padding-left:18px; color:var(--ink-900);">
-            ${(a.roles||[]).map(r=>`<li>${r}</li>`).join('') || '<li>Sin roles configurados</li>'}
+            ${(a.roles||[]).map(r=>`<li>${esc(r)}</li>`).join('') || '<li>Sin roles configurados</li>'}
           </ul>
         </div>
       </div>
@@ -637,7 +661,7 @@ function screenHoyEnAulaViva(){
       <div class="grid grid-2 section-gap">
         <div>
           <div class="card-title">Metodología</div>
-          <p style="font-size:12.5px; color:var(--ink-900);">${a.metodologia || '—'}</p>
+          <p style="font-size:12.5px; color:var(--ink-900);">${esc(a.metodologia || '—')}</p>
         </div>
         <div>
           <div class="card-title">Evidencia esperada</div>
@@ -647,7 +671,7 @@ function screenHoyEnAulaViva(){
 
       <div class="card" style="background:var(--paper-100); border:1px dashed var(--line);">
         <div class="card-title">Meta SMART</div>
-        <p style="font-size:12.5px; color:var(--ink-900);">${a.metaSmart || 'Sin definir'}</p>
+        <p style="font-size:12.5px; color:var(--ink-900);">${esc(a.metaSmart || 'Sin definir')}</p>
       </div>
 
       <button class="btn btn-primary btn-lg btn-block" style="margin-top:20px;" id="btnComenzar">Comenzar actividad</button>
@@ -681,7 +705,7 @@ function renderFlujoActividad(){
   else if(state.flowStep===5) body = pasoCierre();
   else if(state.flowStep===6) body = pasoConfirmacion();
 
-  return `<div class="page-head"><h1>${a.nombre}</h1><p>Grupo ${a.grupo?.nombre||'—'} · ${formatDate(a.fechaProgramada)}</p></div>${stepper}<div class="card" id="flujoCard">${body}</div>`;
+  return `<div class="page-head"><h1>${esc(a.nombre)}</h1><p>Grupo ${esc(a.grupo?.nombre||'—')} · ${formatDate(a.fechaProgramada)}</p></div>${stepper}<div class="card" id="flujoCard">${body}</div>`;
 }
 
 function pasoPreparacion(){
@@ -775,7 +799,7 @@ function pasoCierre(){
 
     <div class="field">
       <label>¿Qué debería ajustarse?</label>
-      <textarea id="ajusteText" placeholder="Campo abierto...">${state.cierre.ajuste}</textarea>
+      <textarea id="ajusteText" placeholder="Campo abierto...">${esc(state.cierre.ajuste)}</textarea>
     </div>
 
     <div id="cierreErrorBox" style="display:none; color:#b0402c; font-size:12.5px; margin-bottom:12px;"></div>
@@ -801,12 +825,12 @@ function pasoConfirmacion(){
         <div class="ind-row"><div class="ind-top"><span class="ind-name">Participación</span><span class="ind-nums"><b>${resumen.participacion}</b>/5</span></div></div>
         <div class="ind-row"><div class="ind-top"><span class="ind-name">Colaboración</span><span class="ind-nums"><b>${resumen.colaboracion}</b>/5</span></div></div>
         <div class="ind-row"><div class="ind-top"><span class="ind-name">Autodisciplina</span><span class="ind-nums"><b>${resumen.autonomia}</b>/5</span></div></div>
-        <div class="ind-row"><div class="ind-top"><span class="ind-name">Meta SMART</span><span class="ind-nums">${resumen.metaSmartCumplida}</span></div></div>
+        <div class="ind-row"><div class="ind-top"><span class="ind-name">Meta SMART</span><span class="ind-nums">${esc(metaLabel)}</span></div></div>
       </div>
 
       <div class="assistant-box" style="text-align:left; max-width:460px; margin:0 auto;">
         <div class="assistant-label"><span class="assistant-pulse"></span>Para la próxima sesión</div>
-        <div class="assistant-msg">${paraLaProximaSesion}</div>
+        <div class="assistant-msg">${esc(paraLaProximaSesion)}</div>
       </div>
 
       <button class="btn btn-secondary" style="margin-top:22px;" id="btnVolverInicio">Volver a Mi implementación</button>
@@ -830,7 +854,7 @@ function screenFases(){
   let ringsWithConnectors = '';
   fases.forEach((f,i)=>{
     const [cls, mark] = estadoInfo[f.estado] || estadoInfo.NO_INICIADA;
-    ringsWithConnectors += `<div class="phase-node ${cls}"><div class="phase-ring">${mark || f.numero}</div><div class="phase-node-label">${f.nombre}</div><div class="phase-node-period">${f.periodo}</div></div>`;
+    ringsWithConnectors += `<div class="phase-node ${cls}"><div class="phase-ring">${mark || f.numero}</div><div class="phase-node-label">${esc(f.nombre)}</div><div class="phase-node-period">${esc(f.periodo)}</div></div>`;
     if(i < fases.length-1) ringsWithConnectors += `<div class="phase-connector ${f.estado==='COMPLETADA'?'filled':''}"></div>`;
   });
 
@@ -847,11 +871,11 @@ function screenFases(){
           <div style="display:flex; justify-content:space-between; align-items:flex-start;">
             <div>
               <span class="badge ${badgeClass}"><span class="badge-dot-icon"></span>${label}</span>
-              <h3 style="font-family:var(--font-display); font-size:16px; margin-top:8px; color:var(--moss-900);">Fase ${f.numero}: ${f.nombre}</h3>
+              <h3 style="font-family:var(--font-display); font-size:16px; margin-top:8px; color:var(--moss-900);">Fase ${f.numero}: ${esc(f.nombre)}</h3>
             </div>
-            <span class="stat-sub">${f.periodo}</span>
+            <span class="stat-sub">${esc(f.periodo)}</span>
           </div>
-          <p style="font-size:12.5px; color:var(--ink-600); margin:10px 0;">${f.objetivo}</p>
+          <p style="font-size:12.5px; color:var(--ink-600); margin:10px 0;">${esc(f.objetivo)}</p>
           <div class="progress-track" style="margin-bottom:8px;"><div class="progress-fill" style="width:${f.avance}%"></div></div>
           <div class="stat-sub">${f.avance}% de avance · ${f._count?.actividades ?? 0} actividad(es)</div>
         </div>`;
@@ -866,7 +890,7 @@ function screenFases(){
 function screenActividades(){
   const actividades = state.cache.actividades || [];
   const estadoBadge = (e)=>({COMPLETADA:'badge-ok', EN_EJECUCION:'badge-info', REQUIERE_AJUSTE:'badge-danger'}[e] || 'badge-neutral');
-  const estadoLabel = (e)=>({NO_INICIADA:'No iniciada', PROGRAMADA:'Programada', EN_EJECUCION:'En ejecución', COMPLETADA:'Completada', REQUIERE_AJUSTE:'Requiere ajuste', CANCELADA:'Cancelada'}[e] || e);
+  const estadoLabel = (e)=> etiqueta('estadoActividad', e);
 
   if(!actividades.length) return `<div class="page-head"><h1>Actividades</h1></div>${emptyState('No hay actividades registradas todavía.')}`;
 
@@ -878,9 +902,9 @@ function screenActividades(){
         <tbody>
           ${actividades.map(a=>`
             <tr>
-              <td style="font-weight:600;">${a.nombre}</td>
+              <td style="font-weight:600;">${esc(a.nombre)}</td>
               <td>Fase ${a.fase?.numero ?? '—'}</td>
-              <td>${a.grupo?.nombre ?? '—'}</td>
+              <td>${esc(a.grupo?.nombre ?? '—')}</td>
               <td>${formatDate(a.fechaProgramada)}</td>
               <td><span class="badge ${estadoBadge(a.estado)}"><span class="badge-dot-icon"></span>${estadoLabel(a.estado)}</span></td>
             </tr>
@@ -897,10 +921,10 @@ function screenMiActividad(){
   return `
     <div class="page-head"><h1>Mi actividad</h1><p>Lo que tu equipo está trabajando.</p></div>
     <div class="card">
-      <h3 style="font-family:var(--font-display); font-size:18px; color:var(--moss-900);">${a.nombre}</h3>
-      <p style="font-size:13px; color:var(--ink-600); margin:8px 0 16px;">${a.objetivo}</p>
+      <h3 style="font-family:var(--font-display); font-size:18px; color:var(--moss-900);">${esc(a.nombre)}</h3>
+      <p style="font-size:13px; color:var(--ink-600); margin:8px 0 16px;">${esc(a.objetivo)}</p>
       <div class="card-title">Meta SMART</div>
-      <p style="font-size:13px; line-height:1.7;">${a.metaSmart || 'Sin definir todavía.'}</p>
+      <p style="font-size:13px; line-height:1.7;">${esc(a.metaSmart || 'Sin definir todavía.')}</p>
       <button class="btn btn-primary" style="margin-top:16px;" onclick="goto('bitacora')">Ir a mi bitácora SMART →</button>
     </div>
   `;
@@ -923,8 +947,8 @@ function avisoPasswordGenerada(){
     <div class="assistant-box section-gap">
       <div class="assistant-label"><span class="assistant-pulse"></span>Cuenta creada</div>
       <div class="assistant-msg">
-        <b>${p.nombre}</b> (${p.email})<br>
-        Contraseña temporal: <code style="background:rgba(255,255,255,.15); padding:2px 8px; border-radius:4px;">${p.password}</code><br>
+        <b>${esc(p.nombre)}</b> (${esc(p.email)})<br>
+        Contraseña temporal: <code style="background:rgba(255,255,255,.15); padding:2px 8px; border-radius:4px;">${esc(p.password)}</code><br>
         <span style="font-size:11.5px; opacity:.85;">Cópiala y compártela de forma segura por fuera de la app — no vuelve a mostrarse. La persona podrá cambiarla luego desde su perfil.</span>
       </div>
     </div>
@@ -945,7 +969,7 @@ function formularioCrearUsuario(rol, grupos){
         <label>Grupo</label>
         <select id="nuevoGrupo">
           <option value="">Selecciona un grupo</option>
-          ${(grupos||[]).map(g=>`<option value="${g.id}">${g.nombre}</option>`).join('')}
+          ${(grupos||[]).map(g=>`<option value="${g.id}">${esc(g.nombre)}</option>`).join('')}
         </select>
       </div>` : ''}
       <div id="crearUsuarioError" style="display:none;color:#b0402c;font-size:12px;margin-bottom:10px;"></div>
@@ -969,7 +993,7 @@ function screenDocentes(){
     <div class="card">
       <table class="data-table">
         <thead><tr><th>Docente</th><th>Correo</th><th>Estado</th></tr></thead>
-        <tbody>${docentes.map(d=>`<tr><td style="font-weight:600;">${d.nombre}</td><td>${d.email}</td><td><span class="badge ${d.activo?'badge-ok':'badge-neutral'}"><span class="badge-dot-icon"></span>${d.activo?'Activo':'Inactivo'}</span></td></tr>`).join('') || '<tr><td colspan="3">Sin docentes registrados.</td></tr>'}</tbody>
+        <tbody>${docentes.map(d=>`<tr><td style="font-weight:600;">${esc(d.nombre)}</td><td>${esc(d.email)}</td><td><span class="badge ${d.activo?'badge-ok':'badge-neutral'}"><span class="badge-dot-icon"></span>${d.activo?'Activo':'Inactivo'}</span></td></tr>`).join('') || '<tr><td colspan="3">Sin docentes registrados.</td></tr>'}</tbody>
       </table>
     </div>
   `;
@@ -999,9 +1023,9 @@ function screenGrupos(){
     <div class="grid grid-3">
       ${grupos.map(g=>`
         <div class="card">
-          <div class="card-title">Grupo ${g.nombre}</div>
+          <div class="card-title">Grupo ${esc(g.nombre)}</div>
           <div class="stat-sub" style="margin-bottom:10px;">${g._count?.estudiantes ?? 0} estudiantes · ${g._count?.actividades ?? 0} actividades</div>
-          ${(g.docentes||[]).map(dg=>`<div style="font-size:12px;">Docente: <b>${dg.docente.nombre}</b></div>`).join('')}
+          ${(g.docentes||[]).map(dg=>`<div style="font-size:12px;">Docente: <b>${esc(dg.docente.nombre)}</b></div>`).join('')}
         </div>
       `).join('')}
     </div>
@@ -1026,16 +1050,16 @@ function screenIndicadores(){
         <div class="card-title">Cuantitativos</div>
         ${cuantitativos.length ? cuantitativos.map(i=>`
           <div class="ind-row">
-            <div class="ind-top"><span class="ind-name">${i.nombre}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b> / meta ${fmtVal(i.meta, i.unidad)}</span></div>
+            <div class="ind-top"><span class="ind-name">${esc(i.nombre)}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b> / meta ${fmtVal(i.meta, i.unidad)}</span></div>
             ${i.meta!=null && i.valorActual!=null ? `<div class="progress-track"><div class="progress-fill" style="width:${Math.min(100,(i.valorActual/i.meta)*100)}%; background:${i.valorActual>=i.meta?'linear-gradient(90deg, var(--moss-500), var(--growth-500))':'linear-gradient(90deg, var(--clay-500), var(--amber-500))'}"></div></div>` : ''}
-            <div class="stat-sub" style="margin-top:5px;">Fuente: ${i.fuente}</div>
+            <div class="stat-sub" style="margin-top:5px;">Fuente: ${etiqueta('fuente', i.fuente)}</div>
           </div>
         `).join('') : '<p style="font-size:12.5px;color:var(--ink-600);">Sin indicadores cuantitativos en este nivel.</p>'}
       </div>
       <div class="card">
         <div class="card-title">Cualitativos</div>
         ${cualitativos.length ? cualitativos.map(i=>`
-          <div class="ind-row"><div class="ind-top"><span class="ind-name">${i.nombre}</span></div><div class="stat-sub">Fuente: ${i.fuente}</div></div>
+          <div class="ind-row"><div class="ind-top"><span class="ind-name">${esc(i.nombre)}</span></div><div class="stat-sub">Fuente: ${etiqueta('fuente', i.fuente)}</div></div>
         `).join('') : '<p style="font-size:12.5px;color:var(--ink-600);">Sin indicadores cualitativos en este nivel.</p>'}
       </div>
     </div>
@@ -1057,7 +1081,7 @@ function screenEvaluacion(){
           <tbody>
             ${items.length ? items.map(i=>`
               <tr>
-                <td style="font-weight:600;">${i.nombre}</td>
+                <td style="font-weight:600;">${esc(i.nombre)}</td>
                 <td>${fmtVal(i.lineaBase, i.unidad)}</td>
                 <td>${fmtVal(i.meta, i.unidad)}</td>
                 <td>${fmtVal(i.resultadoActual, i.unidad)}</td>
@@ -1085,11 +1109,11 @@ function screenEvidencias(){
         <tbody>
           ${evidencias.map(e=>`
             <tr>
-              <td>${e.tipo}</td>
-              <td>${e.actividad?.nombre ?? '—'}</td>
-              <td>${e.grupo?.nombre ?? '—'}</td>
+              <td>${etiqueta('tipoEvidencia', e.tipo)}</td>
+              <td>${esc(e.actividad?.nombre ?? '—')}</td>
+              <td>${esc(e.grupo?.nombre ?? '—')}</td>
               <td>${formatDate(e.fecha)}</td>
-              <td><span class="badge ${estadoBadge(e.estado)}"><span class="badge-dot-icon"></span>${e.estado}</span></td>
+              <td><span class="badge ${estadoBadge(e.estado)}"><span class="badge-dot-icon"></span>${etiqueta('estadoEvidencia', e.estado)}</span></td>
             </tr>
           `).join('')}
         </tbody>
@@ -1110,11 +1134,11 @@ function screenRiesgos(){
     <div class="grid grid-3">
       ${riesgos.map(r=>`
         <div class="card">
-          <span class="badge ${nivelBadge(r.nivel)}"><span class="badge-dot-icon"></span>Nivel ${r.nivel}</span>
-          <h4 style="font-size:13.5px; font-weight:600; margin:10px 0 8px;">${r.descripcion}</h4>
-          <div class="stat-sub" style="margin-bottom:4px;">Prob. ${r.probabilidad} · Impacto ${r.impacto}</div>
-          <div class="stat-sub" style="margin-bottom:10px;">Responsable: ${r.responsable?.nombre ?? '—'}</div>
-          ${r.accionPreventiva ? `<div style="font-size:12px; padding-top:10px; border-top:1px solid var(--line);"><b>Acción preventiva:</b> ${r.accionPreventiva}</div>` : ''}
+          <span class="badge ${nivelBadge(r.nivel)}"><span class="badge-dot-icon"></span>Riesgo ${etiqueta('nivelRiesgo', r.nivel).toLowerCase()}</span>
+          <h4 style="font-size:13.5px; font-weight:600; margin:10px 0 8px;">${esc(r.descripcion)}</h4>
+          <div class="stat-sub" style="margin-bottom:4px;">Probabilidad ${etiqueta('probImpacto', r.probabilidad)} · Impacto ${etiqueta('probImpacto', r.impacto)}</div>
+          <div class="stat-sub" style="margin-bottom:10px;">Responsable: ${esc(r.responsable?.nombre ?? '—')}</div>
+          ${r.accionPreventiva ? `<div style="font-size:12px; padding-top:10px; border-top:1px solid var(--line);"><b>Acción preventiva:</b> ${esc(r.accionPreventiva)}</div>` : ''}
         </div>
       `).join('')}
     </div>
@@ -1133,17 +1157,17 @@ function screenAccionesMejora(){
     ${acciones.map(a=>`
       <div class="card section-gap">
         <div style="display:flex; justify-content:space-between; align-items:flex-start;">
-          <h4 style="font-size:14px; font-weight:600; max-width:70%;">${a.problema}</h4>
-          <span class="badge ${estadoBadge(a.estado)}"><span class="badge-dot-icon"></span>${a.estado}</span>
+          <h4 style="font-size:14px; font-weight:600; max-width:70%;">${esc(a.problema)}</h4>
+          <span class="badge ${estadoBadge(a.estado)}"><span class="badge-dot-icon"></span>${etiqueta('estadoAccion', a.estado)}</span>
         </div>
         <div class="hairline"></div>
         <div class="grid grid-2">
-          <div><div class="card-title">Evidencia</div><p style="font-size:12.5px;">${a.evidencia || '—'}</p></div>
-          <div><div class="card-title">Causa identificada</div><p style="font-size:12.5px;">${a.causa || '—'}</p></div>
-          <div><div class="card-title">Acción</div><p style="font-size:12.5px;">${a.accion}</p></div>
-          <div><div class="card-title">Responsable</div><p style="font-size:12.5px;">${a.responsable?.nombre ?? '—'}</p></div>
+          <div><div class="card-title">Evidencia</div><p style="font-size:12.5px;">${esc(a.evidencia || '—')}</p></div>
+          <div><div class="card-title">Causa identificada</div><p style="font-size:12.5px;">${esc(a.causa || '—')}</p></div>
+          <div><div class="card-title">Acción</div><p style="font-size:12.5px;">${esc(a.accion)}</p></div>
+          <div><div class="card-title">Responsable</div><p style="font-size:12.5px;">${esc(a.responsable?.nombre ?? '—')}</p></div>
         </div>
-        ${a.indicador ? `<div class="stat-sub" style="margin-top:10px;">Indicador relacionado: ${a.indicador.nombre}</div>` : ''}
+        ${a.indicador ? `<div class="stat-sub" style="margin-top:10px;">Indicador relacionado: ${esc(a.indicador.nombre)}</div>` : ''}
       </div>
     `).join('')}
   `;
@@ -1190,7 +1214,7 @@ function screenValidacionExpertos(){
     <div class="card">
       <div class="card-title">Concepto final</div>
       <div style="display:flex; align-items:center; gap:12px;">
-        <span class="badge badge-ok" style="font-size:13px; padding:8px 16px;"><span class="badge-dot-icon"></span>${v.concepto}</span>
+        <span class="badge badge-ok" style="font-size:13px; padding:8px 16px;"><span class="badge-dot-icon"></span>${esc(v.concepto)}</span>
         <span class="stat-sub">Aprobación global: ${v.aprobacion}%</span>
       </div>
     </div>
@@ -1208,8 +1232,8 @@ function screenConfig(){
     <div class="grid grid-2">
       <div class="card">
         <div class="card-title">Datos del proyecto</div>
-        <div class="field"><label>Nombre del proyecto</label><input type="text" id="cfgNombre" value="${p.nombre}"></div>
-        <div class="field"><label>Población inicial</label><input type="text" id="cfgPoblacion" value="${p.poblacionInicial}"></div>
+        <div class="field"><label>Nombre del proyecto</label><input type="text" id="cfgNombre" value="${esc(p.nombre)}"></div>
+        <div class="field"><label>Población inicial</label><input type="text" id="cfgPoblacion" value="${esc(p.poblacionInicial)}"></div>
         <button class="btn btn-primary" id="btnGuardarConfig">Guardar cambios</button>
       </div>
       <div class="card">
@@ -1237,7 +1261,7 @@ function screenBitacoraSmart(){
       ${fields.map(([key,label])=>`
         <div class="field">
           <label>${label}</label>
-          <textarea id="bit_${key}">${b[key] || ''}</textarea>
+          <textarea id="bit_${key}">${esc(b[key] || '')}</textarea>
         </div>
       `).join('')}
       <button class="btn btn-primary" id="btnGuardarBitacora">Guardar bitácora</button>
@@ -1249,14 +1273,14 @@ function screenBitacoraDocenteVista(){
   const d = state.cache.bitacoraDocente;
   if(!d) return `<div class="page-head"><h1>Bitácoras SMART</h1></div>${emptyState('No tienes grupos asignados todavía.')}`;
   return `
-    <div class="page-head"><h1>Bitácoras SMART</h1><p>Grupo ${d.grupo.nombre} — última actualización por estudiante.</p></div>
+    <div class="page-head"><h1>Bitácoras SMART</h1><p>Grupo ${esc(d.grupo.nombre)} — última actualización por estudiante.</p></div>
     <div class="card">
       <table class="data-table">
         <thead><tr><th>Estudiante</th><th>Última actualización</th><th>Estado</th></tr></thead>
         <tbody>
           ${d.resumen.map(r=>`
             <tr>
-              <td>${r.nombre}</td>
+              <td>${esc(r.nombre)}</td>
               <td>${r.ultimaActualizacion ? formatDate(r.ultimaActualizacion) : '—'}</td>
               <td><span class="badge ${r.tieneRegistro?'badge-ok':'badge-warn'}"><span class="badge-dot-icon"></span>${r.tieneRegistro?'Actualizada':'Sin registro'}</span></td>
             </tr>
@@ -1274,8 +1298,8 @@ function screenRetroalimentacion(){
     <div class="card">
       ${r ? `
       <div class="assistant-box">
-        <div class="assistant-label">✎ Sobre tu evidencia de "${r.tipo}"</div>
-        <div class="assistant-msg">${r.descripcion || 'Sin comentario adicional.'} (${r.estado})</div>
+        <div class="assistant-label">✎ Tu evidencia: ${etiqueta('tipoEvidencia', r.tipo)} · ${formatDate(r.fecha)}</div>
+        <div class="assistant-msg"><b>Estado: ${etiqueta('estadoEvidencia', r.estado)}.</b> ${esc(r.descripcion || 'Sin comentario adicional.')}</div>
       </div>` : emptyState('Aún no tienes evidencias revisadas por tu docente.')}
     </div>
   `;
@@ -1286,7 +1310,7 @@ function screenNotificaciones(){
   if(!notifs.length) return `<div class="page-head"><h1>Notificaciones</h1></div>${emptyState('No tienes notificaciones.')}`;
   return `
     <div class="page-head"><h1>Notificaciones</h1><button class="btn btn-ghost" id="btnMarcarTodasLeidas">Marcar todas como leídas</button></div>
-    ${notifs.map(n=>`<div class="alert-item ${n.nivel==='ALTA'?'alta':''}" style="${n.leida?'opacity:.55;':''}">⚠ ${n.mensaje}</div>`).join('')}
+    ${notifs.map(n=>`<div class="alert-item ${n.nivel==='ALTA'?'alta':''}" style="${n.leida?'opacity:.55;':''}">⚠ ${esc(n.mensaje)}</div>`).join('')}
   `;
 }
 
@@ -1301,8 +1325,8 @@ function screenPerfil(){
     <div class="grid grid-2">
       <div class="card">
         <div class="card-title">Datos de la cuenta</div>
-        <div class="field"><label>Nombre</label><input type="text" value="${u.nombre}" disabled></div>
-        <div class="field"><label>Correo</label><input type="text" value="${u.email}" disabled></div>
+        <div class="field"><label>Nombre</label><input type="text" value="${esc(u.nombre)}" disabled></div>
+        <div class="field"><label>Correo</label><input type="text" value="${esc(u.email)}" disabled></div>
         <div class="field"><label>Rol</label><input type="text" value="${rolLabel}" disabled></div>
       </div>
       <div class="card">
@@ -1343,7 +1367,7 @@ function screenDashboardInstitucional(){
       <div class="phase-ring-wrap">
         ${fases.map((f,i)=>{
           const [cls, mark] = estadoInfo[f.estado] || estadoInfo.NO_INICIADA;
-          let html = `<div class="phase-node ${cls}"><div class="phase-ring">${mark||f.numero}</div><div class="phase-node-label">${f.nombre}</div></div>`;
+          let html = `<div class="phase-node ${cls}"><div class="phase-ring">${mark||f.numero}</div><div class="phase-node-label">${esc(f.nombre)}</div></div>`;
           if(i<fases.length-1) html += `<div class="phase-connector ${f.estado==='COMPLETADA'?'filled':''}"></div>`;
           return html;
         }).join('')}
@@ -1351,14 +1375,14 @@ function screenDashboardInstitucional(){
     </div>
 
     <div class="grid grid-3 section-gap">
-      <div class="card"><div class="card-title">Impacto institucional</div>${indInst.slice(0,3).map(i=>`<div class="ind-row"><div class="ind-top"><span class="ind-name" style="font-size:12px;">${i.nombre}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b></span></div></div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin indicadores.</p>'}</div>
-      <div class="card"><div class="card-title">Impacto docente</div>${indDoc.slice(0,3).map(i=>`<div class="ind-row"><div class="ind-top"><span class="ind-name" style="font-size:12px;">${i.nombre}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b></span></div></div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin indicadores.</p>'}</div>
-      <div class="card"><div class="card-title">Impacto estudiantil</div>${indEst.slice(0,3).map(i=>`<div class="ind-row"><div class="ind-top"><span class="ind-name" style="font-size:12px;">${i.nombre}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b></span></div></div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin indicadores.</p>'}</div>
+      <div class="card"><div class="card-title">Impacto institucional</div>${indInst.slice(0,3).map(i=>`<div class="ind-row"><div class="ind-top"><span class="ind-name" style="font-size:12px;">${esc(i.nombre)}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b></span></div></div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin indicadores.</p>'}</div>
+      <div class="card"><div class="card-title">Impacto docente</div>${indDoc.slice(0,3).map(i=>`<div class="ind-row"><div class="ind-top"><span class="ind-name" style="font-size:12px;">${esc(i.nombre)}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b></span></div></div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin indicadores.</p>'}</div>
+      <div class="card"><div class="card-title">Impacto estudiantil</div>${indEst.slice(0,3).map(i=>`<div class="ind-row"><div class="ind-top"><span class="ind-name" style="font-size:12px;">${esc(i.nombre)}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b></span></div></div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin indicadores.</p>'}</div>
     </div>
 
     <div class="grid grid-2">
-      <div class="card"><div class="card-title">Riesgos</div>${riesgos.slice(0,3).map(r=>`<div class="alert-item ${r.nivel==='ALTO'||r.nivel==='CRITICO'?'alta':''}">⚠ ${r.descripcion}</div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin riesgos registrados.</p>'}</div>
-      <div class="card"><div class="card-title">Alertas</div>${notifs.map(n=>`<div class="alert-item ${n.nivel==='ALTA'?'alta':''}">⚠ ${n.mensaje}</div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin alertas activas.</p>'}</div>
+      <div class="card"><div class="card-title">Riesgos</div>${riesgos.slice(0,3).map(r=>`<div class="alert-item ${r.nivel==='ALTO'||r.nivel==='CRITICO'?'alta':''}">⚠ ${esc(r.descripcion)}</div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin riesgos registrados.</p>'}</div>
+      <div class="card"><div class="card-title">Alertas</div>${notifs.map(n=>`<div class="alert-item ${n.nivel==='ALTA'?'alta':''}">⚠ ${esc(n.mensaje)}</div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin alertas activas.</p>'}</div>
     </div>
   `;
 }
@@ -1384,13 +1408,13 @@ function screenDashboardEjecutivo(){
       <div class="card">
         <div class="card-title">Indicadores principales</div>
         ${principales.map(i=>`
-          <div class="ind-row"><div class="ind-top"><span class="ind-name">${i.nombre}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b> / ${fmtVal(i.meta, i.unidad)}</span></div>
+          <div class="ind-row"><div class="ind-top"><span class="ind-name">${esc(i.nombre)}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b> / ${fmtVal(i.meta, i.unidad)}</span></div>
           ${i.meta!=null && i.valorActual!=null ? `<div class="progress-track"><div class="progress-fill" style="width:${Math.min(100,(i.valorActual/i.meta)*100)}%"></div></div>` : ''}</div>
         `).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin indicadores configurados.</p>'}
       </div>
       <div class="card">
         <div class="card-title">Alertas y riesgos</div>
-        ${[...notifs.map(n=>n.mensaje), ...riesgos.filter(r=>r.nivel==='ALTO'||r.nivel==='CRITICO').map(r=>r.descripcion)].map(m=>`<div class="alert-item alta">⚠ ${m}</div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin alertas activas.</p>'}
+        ${[...notifs.map(n=>n.mensaje), ...riesgos.filter(r=>r.nivel==='ALTO'||r.nivel==='CRITICO').map(r=>r.descripcion)].map(m=>`<div class="alert-item alta">⚠ ${esc(m)}</div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin alertas activas.</p>'}
       </div>
     </div>
   `;
@@ -1408,7 +1432,7 @@ function screenEstudianteInicio(){
     <div class="card section-gap">
       <div class="card-title">Actividad actual</div>
       ${actividadActual ? `
-        <h3 style="font-family:var(--font-display); font-size:17px; color:var(--moss-900);">${actividadActual.nombre}</h3>
+        <h3 style="font-family:var(--font-display); font-size:17px; color:var(--moss-900);">${esc(actividadActual.nombre)}</h3>
         <p style="font-size:12.5px; color:var(--ink-600); margin:6px 0 12px;">${formatDate(actividadActual.fechaProgramada)}</p>
         <button class="btn btn-primary" onclick="goto('mi-actividad')">Ver mi actividad →</button>
       ` : '<p style="font-size:12.5px;color:var(--ink-600);">No tienes actividades asignadas todavía.</p>'}
@@ -1416,7 +1440,7 @@ function screenEstudianteInicio(){
     <div class="grid grid-2">
       <div class="card">
         <div class="card-title">Mi meta SMART</div>
-        <p style="font-size:12.5px; line-height:1.6;">${d.bitacora?.objetivo || 'Aún no has registrado tu meta.'}</p>
+        <p style="font-size:12.5px; line-height:1.6;">${esc(d.bitacora?.objetivo || 'Aún no has registrado tu meta.')}</p>
         <button class="btn btn-ghost" onclick="goto('bitacora')">Ver mi bitácora →</button>
       </div>
       <div class="card">

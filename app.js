@@ -1171,7 +1171,7 @@ function screenIndicadores(){
 
   return `
     <div class="page-head"><h1>Sistema de indicadores</h1><p>Los indicadores cuantitativos y cualitativos permanecen separados por nivel: institucional, docente y estudiantil.</p></div>
-    <div class="tabs">${tabs.map(t=>`<button class="tab ${state._indTab===t?'active':''}" data-indtab="${t}">${tabLabel[t]}</button>`).join('')}</div>
+    <div class="tabs" role="group" aria-label="Nivel de los indicadores">${tabs.map(t=>`<button type="button" class="tab ${state._indTab===t?'active':''}" aria-pressed="${state._indTab===t}" data-indtab="${t}">${tabLabel[t]}</button>`).join('')}</div>
     <div class="grid grid-2">
       <div class="card">
         <div class="card-title">Cuantitativos</div>
@@ -1558,7 +1558,7 @@ function screenDashboardEjecutivo(){
   const principales = [...indInst.slice(0,2), ...indDoc.slice(0,1), ...indEst.slice(0,1)];
 
   return `
-    <div class="page-head"><h1>Dashboard ejecutivo</h1><p>Información de alto nivel. No se muestra información individual de estudiantes.</p></div>
+    <div class="page-head"><h1>Resumen general</h1><p>Cómo va el proyecto en una mirada. Vista de solo consulta: no se muestran datos individuales de estudiantes.</p></div>
     <div class="grid grid-4 section-gap">
       <div class="stat-card"><div class="stat-label">Fases completadas</div><div class="stat-value">${panel.resumen.fasesCompletadas}/${panel.resumen.totalFases}</div></div>
       <div class="stat-card"><div class="stat-label">Riesgos altos</div><div class="stat-value">${panel.resumen.riesgosAltos}</div></div>
@@ -1567,17 +1567,18 @@ function screenDashboardEjecutivo(){
     </div>
     <div class="grid grid-2">
       <div class="card">
-        <div class="card-title">Indicadores principales</div>
+        <div class="card-title">Indicadores principales (actual / meta)</div>
         ${principales.map(i=>`
           <div class="ind-row"><div class="ind-top"><span class="ind-name">${esc(i.nombre)}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b> / ${fmtVal(i.meta, i.unidad)}</span></div>
           ${i.meta!=null && i.valorActual!=null ? `<div class="progress-track"><div class="progress-fill" style="width:${Math.min(100,(i.valorActual/i.meta)*100)}%"></div></div>` : ''}</div>
         `).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin indicadores configurados.</p>'}
       </div>
       <div class="card">
-        <div class="card-title">Alertas y riesgos</div>
+        <div class="card-title">Alertas y riesgos altos</div>
         ${[...notifs.map(n=>n.mensaje), ...riesgos.filter(r=>r.nivel==='ALTO'||r.nivel==='CRITICO').map(r=>r.descripcion)].map(m=>`<div class="alert-item alta">⚠ ${esc(m)}</div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin alertas activas.</p>'}
       </div>
     </div>
+    <p class="field-hint" style="margin-top:16px;">¿Necesitas el detalle? Usa <a href="#" onclick="goto('reportes');return false;">Descargar informes</a> para abrirlo en Excel.</p>
   `;
 }
 

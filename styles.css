@@ -402,7 +402,9 @@ input,select,textarea{font-family:inherit;}
   border-bottom:2px solid transparent;
   cursor:pointer; background:none; border-top:none; border-left:none; border-right:none;
 }
-.tab.active{color:var(--moss-500); border-bottom-color:var(--growth-500);}
+.tab.active{color:#24563a; border-bottom-color:var(--growth-500);}
+.tab{min-height:44px; font-size:14px;}
+.ind-top{flex-wrap:wrap; gap:4px 12px;}
 
 /* ---- Formularios ---- */
 .field{margin-bottom:16px;}

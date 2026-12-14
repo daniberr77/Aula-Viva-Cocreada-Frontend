@@ -39,21 +39,33 @@ const NAV = {
     ['evidencias','Evidencias','evidencias'], ['riesgos','Riesgos','riesgos'], ['mejora','Acciones de mejora','mejora'],
     ['reportes','Reportes','reportes'], ['validacion','Validación de expertos','validacion'], ['config','Configuración','config']
   ],
+  // Docente: 11 opciones agrupadas en dos bloques para que lo diario quede arriba
+  // (antes era una lista plana donde "Hoy" competía con 10 opciones más).
   docente: [
-    ['inicio','Inicio','inicio'], ['hoy','Hoy en Aula Viva','hoy'],
-    ['fases','Fases','fases'], ['actividades','Actividades','actividades'], ['grupos','Mis grupos','grupos'],
-    ['bitacora','Bitácoras SMART','bitacora-docente'], ['evidencias','Evidencias','evidencias'], ['indicadores','Indicadores','indicadores'],
+    ['§','Mi día'],
+    ['inicio','Inicio','inicio'], ['hoy','Mi clase de hoy','hoy'], ['grupos','Mis grupos','grupos'],
+    ['evidencias','Evidencias','evidencias'], ['bitacora','Bitácoras de estudiantes','bitacora-docente'],
+    ['§','Seguimiento del proyecto'],
+    ['fases','Fases','fases'], ['actividades','Mis actividades','actividades'], ['indicadores','Indicadores','indicadores'],
     ['evaluacion','Evaluación','evaluacion'], ['mejora','Acciones de mejora','mejora'], ['reportes','Reportes','reportes']
   ],
   estudiante: [
     ['inicio','Inicio','inicio'], ['actividades','Mi actividad','mi-actividad'],
-    ['bitacora','Mi bitácora','bitacora'], ['evidencias','Mis evidencias','mis-evidencias'], ['retro','Mi retroalimentación','retro']
+    ['bitacora','Mi bitácora','bitacora'], ['evidencias','Mis evidencias','mis-evidencias'], ['retro','Comentarios recibidos','retro']
   ],
   directivo: [
-    ['inicio','Dashboard institucional','inicio'], ['fases','Avance por fases','fases'], ['indicadores','Indicadores','indicadores'],
-    ['evidencias','Evidencias agregadas','evidencias-agregadas'], ['riesgos','Alertas y riesgos','riesgos'],
-    ['mejora','Acciones de mejora','mejora'], ['reportes','Informes','reportes']
+    ['inicio','Resumen general','inicio'], ['fases','Avance por fases','fases'], ['indicadores','Indicadores','indicadores'],
+    ['evidencias','Evidencias','evidencias-agregadas'], ['riesgos','Alertas y riesgos','riesgos'],
+    ['mejora','Acciones de mejora','mejora'], ['reportes','Descargar informes','reportes']
   ]
+};
+
+// Barra inferior en el celular: las 4 pantallas más usadas por rol + "Más" (abre el menú completo).
+const BARRA_MOVIL = {
+  coordinador: [['inicio','Inicio','inicio'], ['actividades','Actividades','actividades'], ['indicadores','Indicadores','indicadores'], ['evidencias','Evidencias','evidencias']],
+  docente: [['inicio','Inicio','inicio'], ['hoy','Hoy','hoy'], ['evidencias','Evidencias','evidencias'], ['grupos','Grupos','grupos']],
+  estudiante: [['inicio','Inicio','inicio'], ['actividades','Actividad','mi-actividad'], ['bitacora','Bitácora','bitacora'], ['evidencias','Evidencias','mis-evidencias']],
+  directivo: [['inicio','Resumen','inicio'], ['fases','Fases','fases'], ['indicadores','Indicadores','indicadores'], ['riesgos','Alertas','riesgos']],
 };
 
 function el(html){ const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstChild; }
@@ -109,39 +121,57 @@ function renderLogin(mensajeError){
   const root = document.getElementById('root');
   root.innerHTML = '';
   const wrap = el(`
-    <div class="login-wrap">
-      <div class="login-card">
+    <main class="login-wrap">
+      <form class="login-card" id="loginForm" novalidate>
         <div class="login-brand">
-          <div class="brand-mark">AV</div>
-          <div><b>Aula Viva</b><span>Co-Creada · Asistente de implementación</span></div>
+          <div class="brand-mark" aria-hidden="true">AV</div>
+          <div><h1 class="login-title">Aula Viva</h1><span>Co-Creada · Asistente de implementación</span></div>
+        </div>
+        <p class="login-intro">Ingresa con el correo y la contraseña que te entregó la institución.</p>
+        <div class="field">
+          <label for="loginEmail">Correo institucional</label>
+          <input type="email" id="loginEmail" placeholder="nombre@aulaviva.edu.co" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false" required>
         </div>
         <div class="field">
-          <label>Correo institucional</label>
-          <input type="text" id="loginEmail" placeholder="nombre@aulaviva.edu.co" autocomplete="username">
+          <label for="loginPassword">Contraseña</label>
+          <div class="password-wrap">
+            <input type="password" id="loginPassword" autocomplete="current-password" required>
+            <button type="button" class="btn-ver-password" id="btnVerPassword" aria-pressed="false" aria-controls="loginPassword">Mostrar</button>
+          </div>
         </div>
-        <div class="field">
-          <label>Contraseña</label>
-          <input type="password" id="loginPassword" placeholder="••••••••" autocomplete="current-password">
-        </div>
-        <div id="loginError" style="display:${mensajeError?'block':'none'}; color:#b0402c; font-size:12px; margin-bottom:12px;">${mensajeError||''}</div>
-        <button class="btn btn-primary btn-block btn-lg" id="btnEntrar">Entrar a Aula Viva</button>
-        <p style="font-size:11px;color:var(--ink-600);margin-top:14px;line-height:1.5;">
-          Si acabas de instalar el sistema, usa las credenciales generadas por <code>npm run prisma:seed</code>
-          (ver consola del backend) y cámbialas apenas ingreses.
-        </p>
-      </div>
-    </div>
+        <div id="loginError" class="msg-error" role="alert" ${mensajeError?'':'hidden'}>${esc(mensajeError||'')}</div>
+        <button type="submit" class="btn btn-primary btn-block btn-lg" id="btnEntrar">Entrar</button>
+        <p class="login-ayuda">¿Olvidaste tu contraseña o no tienes cuenta? Pídela a la coordinación del proyecto. Después de entrar puedes cambiarla en <b>Mi perfil</b>.</p>
+      </form>
+    </main>
   `);
   root.appendChild(wrap);
 
   const btn = $('#btnEntrar');
-  const doLogin = async ()=>{
-    const email = $('#loginEmail').value.trim();
-    const password = $('#loginPassword').value;
-    if(!email || !password){
-      renderLogin('Ingresa tu correo y tu contraseña.');
-      return;
-    }
+  const emailEl = $('#loginEmail');
+  const passEl = $('#loginPassword');
+  const errorEl = $('#loginError');
+  const mostrarError = (msg, campo)=>{
+    errorEl.textContent = msg; errorEl.hidden = false;
+    if(campo){ campo.setAttribute('aria-invalid','true'); campo.focus(); }
+  };
+  [emailEl, passEl].forEach(i=> i.addEventListener('input', ()=> i.removeAttribute('aria-invalid')));
+
+  $('#btnVerPassword').onclick = (e)=>{
+    const visible = passEl.type === 'text';
+    passEl.type = visible ? 'password' : 'text';
+    e.currentTarget.textContent = visible ? 'Mostrar' : 'Ocultar';
+    e.currentTarget.setAttribute('aria-pressed', String(!visible));
+  };
+
+  // Un <form> real: Enter funciona en ambos campos y el gestor de contraseñas lo reconoce.
+  $('#loginForm').addEventListener('submit', async (ev)=>{
+    ev.preventDefault();
+    const email = emailEl.value.trim();
+    const password = passEl.value;
+    if(!email){ mostrarError('Escribe tu correo institucional.', emailEl); return; }
+    if(!password){ mostrarError('Escribe tu contraseña.', passEl); return; }
+    errorEl.hidden = true;
     btn.textContent = 'Ingresando…';
     btn.disabled = true;
     try{
@@ -155,14 +185,23 @@ function renderLogin(mensajeError){
       Realtime.conectar(onNuevaNotificacion);
       goto('inicio');
     }catch(err){
-      renderLogin(err.message || 'No se pudo iniciar sesión.');
+      // Ya no se redibuja el formulario: el correo escrito se conserva.
+      const msg = err && err.status === 401
+        ? 'El correo o la contraseña no coinciden. Revísalos e inténtalo de nuevo.'
+        : (err.message || 'No se pudo iniciar sesión.');
+      passEl.value = '';
+      mostrarError(msg, err && err.status === 401 ? passEl : null);
+      btn.textContent = 'Entrar';
+      btn.disabled = false;
     }
-  };
-  btn.onclick = doLogin;
-  $('#loginPassword').addEventListener('keydown', (e)=>{ if(e.key==='Enter') doLogin(); });
+  });
+  if(!mensajeError) emailEl.focus();
 }
 
 async function bootstrapProyecto(){
+  // La campana mostraba el punto rojo solo si llegaba una notificación por
+  // WebSocket; ahora el conteo se pide al entrar (en paralelo, sin demorar).
+  onNuevaNotificacion();
   try{
     const proyectos = await API.proyectos.listar();
     state.proyecto = proyectos.find(p=>p.estado==='EN_IMPLEMENTACION') || proyectos[0] || null;
@@ -171,19 +210,29 @@ async function bootstrapProyecto(){
   }
 }
 
+function actualizarCampana(){
+  const btn = document.getElementById('btnCampana');
+  if(!btn) return;
+  const n = state.notifNoLeidas || 0;
+  const dot = btn.querySelector('.badge-dot');
+  dot.hidden = n <= 0;
+  dot.textContent = n > 9 ? '9+' : String(n);
+  btn.setAttribute('aria-label', n > 0 ? `Notificaciones: ${n} sin leer` : 'Notificaciones: ninguna sin leer');
+  btn.title = btn.getAttribute('aria-label');
+}
+
 function onNuevaNotificacion(){
   // Refresca el contador de la campana sin recargar toda la pantalla.
   API.notificaciones.contarNoLeidas().then(r=>{
     state.notifNoLeidas = r.total;
-    const dot = document.querySelector('#btnCampana .badge-dot');
-    if(dot) dot.style.display = state.notifNoLeidas>0 ? 'block' : 'none';
+    actualizarCampana();
   }).catch(()=>{});
 }
 
 async function cerrarSesion(){
   try{ await API.auth.logout(); }catch{}
   Realtime.desconectar();
-  Object.assign(state, { screen:'inicio', usuario:null, role:null, proyecto:null, cache:{}, flowStep:0 });
+  Object.assign(state, { screen:'inicio', usuario:null, role:null, proyecto:null, cache:{}, flowStep:0, notifNoLeidas:0 });
   renderLogin();
 }
 window.cerrarSesion = cerrarSesion;
@@ -191,62 +240,76 @@ window.cerrarSesion = cerrarSesion;
 // ============================================================
 // SHELL
 // ============================================================
-function renderApp(){
+// El armazón (menú lateral, barra superior, barra inferior móvil) se construye
+// UNA sola vez por sesión. Al navegar solo se actualizan el elemento activo,
+// los títulos y el contenido (antes se reconstruía todo dos veces por clic).
+function construirShell(){
   const root = document.getElementById('root');
   const nav = NAV[state.role] || [];
+  const barra = BARRA_MOVIL[state.role] || [];
 
   root.innerHTML = '';
   const shell = el(`
     <div id="app">
-      <aside class="sidebar ${state.sidebarOpen?'open':''}">
+      <a class="skip-link" href="#content">Saltar al contenido</a>
+      <aside class="sidebar" id="sidebar" aria-label="Menú principal">
         <div class="sidebar-brand">
-          <div class="brand-mark">AV</div>
+          <div class="brand-mark" aria-hidden="true">AV</div>
           <div class="brand-text"><b>Aula Viva</b><span>CO-CREADA</span></div>
+          <button type="button" class="icon-btn sidebar-close" id="btnCerrarMenu" aria-label="Cerrar menú">✕</button>
         </div>
         <nav class="nav" id="navList"></nav>
         <div class="sidebar-foot">
-          <button class="btn btn-ghost" id="btnLogout" style="padding:0; font-size:12px;">Cerrar sesión</button>
+          <button type="button" class="btn-logout" id="btnLogout">↪ Cerrar sesión</button>
         </div>
       </aside>
+      <div id="sidebarOverlay" hidden></div>
       <div class="main">
-        <div class="topbar">
-          <div>
+        <header class="topbar">
+          <button type="button" class="icon-btn" id="btnMenu" aria-label="Abrir menú" aria-controls="sidebar" aria-expanded="false">☰</button>
+          <div class="topbar-titles">
             <div class="topbar-title" id="topTitle">Inicio</div>
             <div class="topbar-crumb" id="topCrumb">Aula Viva Co-Creada</div>
           </div>
           <div class="topbar-right">
-            <button class="icon-btn" id="btnMenu" title="Menú" style="display:none;">☰</button>
-            <button class="icon-btn" id="btnCampana" title="Alertas">🔔<span class="badge-dot" style="display:none;"></span></button>
-            <div class="user-chip" id="userChip" style="cursor:pointer;">
-              <div class="user-avatar" id="userAvatar">--</div>
-              <span id="userName">—</span>
-            </div>
+            <button type="button" class="icon-btn" id="btnCampana" aria-label="Notificaciones"><span aria-hidden="true">🔔</span><span class="badge-dot" aria-hidden="true" hidden></span></button>
+            <button type="button" class="user-chip" id="userChip" aria-label="Mi perfil">
+              <span class="user-avatar" id="userAvatar" aria-hidden="true">--</span>
+              <span id="userName" class="user-name">—</span>
+            </button>
           </div>
-        </div>
-        <div class="content"><div class="content-inner" id="content"></div></div>
+        </header>
+        <main class="content" id="content" tabindex="-1"><div class="content-inner" id="contentInner" aria-live="polite"></div></main>
+        <nav class="bottom-nav" id="bottomNav" aria-label="Accesos rápidos"></nav>
       </div>
     </div>
   `);
   root.appendChild(shell);
 
-  const btnMenu = $('#btnMenu');
-  const sidebarEl = $('.sidebar');
-  const overlay = el(`<div id="sidebarOverlay" style="display:none;"></div>`);
-  document.getElementById('app').appendChild(overlay);
-  btnMenu.onclick = ()=>{
-    state.sidebarOpen = !state.sidebarOpen;
-    sidebarEl.classList.toggle('open');
-    overlay.style.display = state.sidebarOpen ? 'block' : 'none';
-  };
-  overlay.onclick = ()=>{ state.sidebarOpen=false; sidebarEl.classList.remove('open'); overlay.style.display='none'; };
-
   const navList = $('#navList');
-  nav.forEach(([icon,label,screenId])=>{
-    const active = state.screen===screenId;
-    const btn = el(`<button class="nav-item ${active?'active':''}"><span class="nav-icon">${ICONS[icon]||'•'}</span>${label}</button>`);
-    btn.onclick = ()=> goto(screenId);
+  nav.forEach((item)=>{
+    if(item[0]==='§'){ navList.appendChild(el(`<div class="nav-section">${esc(item[1])}</div>`)); return; }
+    const [icon,label,screenId] = item;
+    const btn = el(`<button type="button" class="nav-item" data-screen="${screenId}"><span class="nav-icon" aria-hidden="true">${ICONS[icon]||'•'}</span>${esc(label)}</button>`);
     navList.appendChild(btn);
   });
+
+  const bottom = $('#bottomNav');
+  barra.forEach(([icon,label,screenId])=>{
+    bottom.appendChild(el(`<button type="button" class="bottom-item" data-screen="${screenId}"><span class="bottom-icon" aria-hidden="true">${ICONS[icon]||'•'}</span><span>${esc(label)}</span></button>`));
+  });
+  bottom.appendChild(el(`<button type="button" class="bottom-item" id="btnMas" aria-controls="sidebar"><span class="bottom-icon" aria-hidden="true">☰</span><span>Más</span></button>`));
+
+  // Un único listener por contenedor (delegación) en lugar de uno por botón.
+  const onNav = (e)=>{ const b = e.target.closest('[data-screen]'); if(b) goto(b.dataset.screen); };
+  navList.addEventListener('click', onNav);
+  bottom.addEventListener('click', onNav);
+
+  $('#btnMenu').onclick = ()=> abrirMenu(true);
+  $('#btnMas').onclick = ()=> abrirMenu(true);
+  $('#btnCerrarMenu').onclick = ()=> abrirMenu(false);
+  $('#sidebarOverlay').onclick = ()=> abrirMenu(false);
+  document.addEventListener('keydown', (e)=>{ if(e.key==='Escape' && state.sidebarOpen) abrirMenu(false); });
 
   $('#btnLogout').onclick = cerrarSesion;
   $('#btnCampana').onclick = ()=> goto('notificaciones');
@@ -256,38 +319,61 @@ function renderApp(){
     $('#userName').textContent = state.usuario.nombre || state.usuario.email;
     $('#userAvatar').textContent = (state.usuario.nombre||state.usuario.email||'??').split(' ').map(p=>p[0]).slice(0,2).join('').toUpperCase();
   }
-  if(state.notifNoLeidas>0){ $('#btnCampana .badge-dot').style.display='block'; }
+  shell.dataset.role = state.role || '';
+}
+
+function abrirMenu(abrir){
+  state.sidebarOpen = abrir;
+  const sidebar = document.getElementById('sidebar');
+  if(!sidebar) return;
+  sidebar.classList.toggle('open', abrir);
+  document.getElementById('sidebarOverlay').hidden = !abrir;
+  document.getElementById('btnMenu').setAttribute('aria-expanded', String(abrir));
+  if(abrir){ const activo = sidebar.querySelector('.nav-item.active') || sidebar.querySelector('.nav-item'); if(activo) activo.focus(); }
+}
+
+function renderApp(){
+  const app = document.getElementById('app');
+  if(!app || app.dataset.role !== (state.role || '')) construirShell();
+
+  document.querySelectorAll('[data-screen]').forEach(b=>{
+    const activo = b.dataset.screen === state.screen;
+    b.classList.toggle('active', activo);
+    if(activo) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current');
+  });
+  actualizarCampana();
 
   const titles = screenTitle(state.screen);
   $('#topTitle').textContent = titles.title;
   $('#topCrumb').textContent = titles.crumb;
+  document.title = `${titles.title} · Aula Viva Co-Creada`;
 
   renderScreen();
 }
 
 function screenTitle(screen){
   const map = {
-    inicio: {title: state.role==='docente' ? 'Mi implementación' : 'Inicio', crumb:'Panel principal'},
-    hoy: {title:'Hoy en Aula Viva', crumb:'Docente · Jornada del día'},
+    inicio: {title: state.role==='docente' ? 'Mi implementación' : state.role==='directivo' ? 'Resumen general' : 'Inicio', crumb:'Panel principal'},
+    hoy: {title:'Mi clase de hoy', crumb:'Paso a paso de la sesión'},
     fases: {title:'Las siete fases', crumb:'Línea de tiempo de implementación'},
-    actividades: {title:'Actividades', crumb:'Gestión de actividades'},
-    'mi-actividad': {title:'Mi actividad', crumb:'Estudiante · Actividad actual'},
+    actividades: {title: state.role==='docente' ? 'Mis actividades' : 'Actividades', crumb:'Gestión de actividades'},
+    'mi-actividad': {title:'Mi actividad', crumb:'Lo que trabaja tu equipo'},
     docentes: {title:'Docentes', crumb:'Gestión de personal docente'},
     estudiantes: {title:'Estudiantes', crumb:'Gestión de estudiantes'},
     grupos: {title: state.role==='docente' ? 'Mis grupos' : 'Grupos', crumb:'Grupos del proyecto'},
     indicadores: {title:'Indicadores', crumb:'Sistema de indicadores'},
     evaluacion: {title:'Evaluación', crumb:'Institucional · Docente · Estudiantil'},
-    evidencias: {title:'Evidencias', crumb:'Sistema de registro de evidencias'},
-    'evidencias-agregadas': {title:'Evidencias agregadas', crumb:'Vista directiva · Solo lectura'},
-    'mis-evidencias': {title:'Mis evidencias', crumb:'Estudiante'},
+    evidencias: {title:'Evidencias', crumb:'Registro de evidencias'},
+    'evidencias-agregadas': {title:'Evidencias', crumb:'Vista directiva · Solo lectura'},
+    'mis-evidencias': {title:'Mis evidencias', crumb:'Lo que has entregado'},
     riesgos: {title: state.role==='directivo' ? 'Alertas y riesgos' : 'Gestión de riesgos', crumb:'Riesgos del proyecto'},
     mejora: {title:'Acciones de mejora', crumb:'Ciclo de mejoramiento continuo'},
-    reportes: {title:'Reportes', crumb:'Generación de informes'},
+    reportes: {title: state.role==='directivo' ? 'Descargar informes' : 'Reportes', crumb:'Archivos para Excel (CSV)'},
     validacion: {title:'Validación de expertos', crumb:'Etapa previa del proyecto'},
     config: {title:'Configuración', crumb:'Parámetros del proyecto'},
-    bitacora: {title:'Mi bitácora SMART', crumb:'Estudiante'},
-    'bitacora-docente': {title:'Bitácoras SMART', crumb:'Docente · Consulta de evolución'},
-    retro: {title:'Mi retroalimentación', crumb:'Estudiante'},
+    bitacora: {title:'Mi bitácora SMART', crumb:'Tus metas y aprendizajes'},
+    'bitacora-docente': {title:'Bitácoras de estudiantes', crumb:'Quién ha actualizado su bitácora'},
+    retro: {title:'Comentarios recibidos', crumb:'Sobre tus evidencias'},
     notificaciones: {title:'Notificaciones', crumb:'Alertas del asistente'},
     perfil: {title:'Mi perfil', crumb:'Cuenta y contraseña'},
   };
@@ -297,23 +383,37 @@ function screenTitle(screen){
 // ============================================================
 // ENRUTADOR CON CARGA ASÍNCRONA
 // ============================================================
+let navSeq = 0;
 async function goto(screen){
+  const miNav = ++navSeq;
+  const cambioDePantalla = screen !== state.screen;
   state.screen = screen;
-  state.sidebarOpen = false;
   state.loadError = null;
+  if(state.sidebarOpen) abrirMenu(false);
 
   // Reinicia el flujo de ejecución de actividad al salir de "hoy".
   if(screen !== 'hoy'){ state.flowStep = 0; }
 
   state.loading = true;
   renderApp();
+  const content = document.getElementById('content');
+  if(content && cambioDePantalla) content.scrollTop = 0;
   try{
     await cargarDatosPantalla(screen);
   }catch(err){
+    if(miNav !== navSeq) return;
+    if(err && err.status === 401){ cerrarSesion(); return; }
     state.loadError = (err && err.message) || 'No se pudo cargar la información. Verifica tu conexión con el servidor.';
   }
+  // Si el usuario ya navegó a otra pantalla mientras esta cargaba, se descarta
+  // la respuesta vieja para que no "salte" a una pantalla que ya dejó.
+  if(miNav !== navSeq) return;
   state.loading = false;
-  renderApp();
+  renderScreen();
+  // Lleva el foco al contenido para lectores de pantalla y teclado.
+  if(content && cambioDePantalla && document.activeElement && document.activeElement.closest && document.activeElement.closest('#navList, #bottomNav')){
+    content.focus({ preventScroll:true });
+  }
 }
 window.goto = goto;
 
@@ -323,22 +423,23 @@ async function recargarPantallaActual(){
 window.recargarPantallaActual = recargarPantallaActual;
 
 function renderScreen(){
-  const c = $('#content');
+  const c = $('#contentInner');
 
   if(state.loading){
-    c.innerHTML = `<div style="padding:60px 0; text-align:center; color:var(--ink-600); font-size:13px;">Cargando…</div>`;
+    c.setAttribute('aria-busy','true');
+    c.innerHTML = `<div class="loading-box" role="status"><span class="spinner" aria-hidden="true"></span>Cargando tu información…</div>`;
     return;
   }
+  c.removeAttribute('aria-busy');
   if(state.loadError){
     c.innerHTML = `
-      <div class="card" style="border-color:#e3a08f; background:rgba(217,99,79,.06);">
-        <div class="card-title" style="color:#b0402c;">No se pudo cargar esta pantalla</div>
-        <p style="font-size:13px; margin-bottom:14px;">${state.loadError}</p>
-        <button class="btn btn-secondary" onclick="recargarPantallaActual()">Reintentar</button>
+      <div class="card card-error" role="alert">
+        <div class="card-title">No se pudo cargar esta pantalla</div>
+        <p style="font-size:14px; margin-bottom:14px;">${esc(state.loadError)}</p>
+        <button type="button" class="btn btn-secondary" onclick="recargarPantallaActual()">↻ Intentar de nuevo</button>
       </div>`;
     return;
   }
-
   let html = '';
   switch(state.screen){
     case 'inicio':
@@ -1550,9 +1651,10 @@ function bindScreenEvents(){
   document.querySelectorAll('[data-indtab]').forEach(tab=>{
     tab.onclick = async ()=>{
       state._indTab = tab.dataset.indtab;
-      state.loading = true; renderApp();
+      state.loading = true; renderScreen();
       try{ await cargarDatosPantalla('indicadores'); } catch(e){ state.loadError = e.message; }
-      state.loading = false; renderApp();
+      state.loading = false; renderScreen();
+      const activa = document.querySelector(`[data-indtab="${state._indTab}"]`); if(activa) activa.focus();
     };
   });
 

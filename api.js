@@ -71,6 +71,18 @@ class ApiError extends Error {
   }
 }
 
+const MENSAJE_SIN_CONEXION =
+  'No hay conexión con el servidor de Aula Viva. Revisa tu internet e inténtalo de nuevo en unos segundos.';
+
+// Traduce los códigos HTTP más comunes a mensajes que cualquier persona entienda.
+function mensajePorEstado(status) {
+  if (status === 401) return 'Tu sesión expiró. Vuelve a iniciar sesión.';
+  if (status === 403) return 'Tu rol no tiene permiso para hacer esta acción.';
+  if (status === 404) return 'No encontramos esa información. Puede que haya sido eliminada.';
+  if (status >= 500) return 'El servidor tuvo un problema. Inténtalo de nuevo en unos minutos.';
+  return `No se pudo completar la acción (código ${status}).`;
+}
+
 let refrescandoPromise = null;
 
 async function refrescarToken() {
@@ -109,11 +121,17 @@ async function apiFetch(path, { method = 'GET', body, auth = true, query } = {})
   const doRequest = async () => {
     const headers = { 'Content-Type': 'application/json' };
     if (auth && Sesion.accessToken) headers.Authorization = `Bearer ${Sesion.accessToken}`;
-    return fetch(url, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    try {
+      return await fetch(url, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+    } catch {
+      // fetch solo lanza cuando no hay respuesta (sin internet, servidor apagado,
+      // CORS). El mensaje nativo ("Failed to fetch") está en inglés y no orienta.
+      throw new ApiError(MENSAJE_SIN_CONEXION, 0);
+    }
   };
 
   let res = await doRequest();
@@ -135,7 +153,7 @@ async function apiFetch(path, { method = 'GET', body, auth = true, query } = {})
   if (!res.ok) {
     const mensaje = Array.isArray(payload?.message)
       ? payload.message.join(' · ')
-      : payload?.message || `Error ${res.status} al comunicarse con el servidor.`;
+      : payload?.message || mensajePorEstado(res.status);
     throw new ApiError(mensaje, res.status, payload);
   }
 
@@ -398,6 +416,33 @@ const API = {
     csvUrl(tipo, params = {}) {
       const qs = new URLSearchParams({ ...params, formato: 'csv' }).toString();
       return `${AULA_VIVA_CONFIG.apiBase}/reportes/${tipo}?${qs}`;
+    },
+    // Un <a href> no envía el token Bearer, así que el backend respondía 401.
+    // Se descarga con fetch autenticado (mismo endpoint y parámetros) y se
+    // entrega el archivo al navegador como blob.
+    async descargarCsv(tipo, nombreArchivo, params = {}) {
+      const url = this.csvUrl(tipo, params);
+      const pedir = async () => {
+        try {
+          return await fetch(url, { headers: { Authorization: `Bearer ${Sesion.accessToken}` } });
+        } catch {
+          throw new ApiError(MENSAJE_SIN_CONEXION, 0);
+        }
+      };
+      let res = await pedir();
+      if (res.status === 401 && Sesion.refreshToken) {
+        await refrescarToken();
+        res = await pedir();
+      }
+      if (!res.ok) throw new ApiError(mensajePorEstado(res.status), res.status);
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = nombreArchivo;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     },
     informeFinal(proyectoId) {
       return apiFetch(`/reportes/informe-final/${proyectoId}`);

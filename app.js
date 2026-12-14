@@ -618,9 +618,10 @@ async function cargarDatosPantalla(screen){
     }
 
     case 'bitacora-docente': {
+      // Antes solo se cargaba el primer grupo: un docente con 8A y 8B nunca veía 8B.
       const grupos = await API.grupos.misGrupos();
-      const grupo = grupos[0] || null;
-      state.cache.bitacoraDocente = grupo ? { grupo, resumen: await API.bitacoras.resumenGrupo(grupo.id) } : null;
+      const resumenes = await Promise.all(grupos.map(g=>API.bitacoras.resumenGrupo(g.id)));
+      state.cache.bitacoraDocente = grupos.length ? grupos.map((grupo,i)=>({ grupo, resumen: resumenes[i] || [] })) : null;
       break;
     }
 
@@ -1417,23 +1418,28 @@ function screenBitacoraSmart(){
 
 function screenBitacoraDocenteVista(){
   const d = state.cache.bitacoraDocente;
-  if(!d) return `<div class="page-head"><h1>Bitácoras SMART</h1></div>${emptyState('No tienes grupos asignados todavía.')}`;
+  if(!d) return `<div class="page-head"><h1>Bitácoras de estudiantes</h1></div>${emptyState('No tienes grupos asignados todavía.', 'Pide a la coordinación que te asigne tus grupos.')}`;
   return `
-    <div class="page-head"><h1>Bitácoras SMART</h1><p>Grupo ${esc(d.grupo.nombre)} — última actualización por estudiante.</p></div>
-    <div class="card">
+    <div class="page-head"><h1>Bitácoras de estudiantes</h1><p>Quién ha actualizado su bitácora SMART y cuándo. Los marcados "Sin registro" aún no la han empezado.</p></div>
+    ${d.map(({grupo, resumen})=>{
+      const sinRegistro = resumen.filter(r=>!r.tieneRegistro).length;
+      return `
+    <div class="card section-gap">
+      <h2 class="card-title">Grupo ${esc(grupo.nombre)} · ${resumen.length - sinRegistro} de ${resumen.length} con bitácora</h2>
       <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla (desliza para ver más)"><table class="data-table">
         <thead><tr><th>Estudiante</th><th>Última actualización</th><th>Estado</th></tr></thead>
         <tbody>
-          ${d.resumen.map(r=>`
+          ${resumen.map(r=>`
             <tr>
               <td>${esc(r.nombre)}</td>
               <td>${r.ultimaActualizacion ? formatDate(r.ultimaActualizacion) : '—'}</td>
               <td><span class="badge ${r.tieneRegistro?'badge-ok':'badge-warn'}"><span class="badge-dot-icon"></span>${r.tieneRegistro?'Actualizada':'Sin registro'}</span></td>
             </tr>
-          `).join('')}
+          `).join('') || '<tr><td colspan="3">Este grupo aún no tiene estudiantes.</td></tr>'}
         </tbody>
       </table></div>
-    </div>
+    </div>`;
+    }).join('')}
   `;
 }
 

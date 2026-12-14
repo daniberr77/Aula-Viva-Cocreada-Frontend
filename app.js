@@ -1,0 +1,1644 @@
+// ============================================================
+// AULA VIVA CO-CREADA — APP LOGIC (integrado con backend real)
+// ============================================================
+// Requiere que api.js y realtime.js se hayan cargado antes (ver index.html).
+// Ya NO usa datos de demostración: toda pantalla que muestra información
+// del proyecto la trae de la API en el momento de navegar a ella.
+// ============================================================
+
+const ROLE_MAP = { ADMINISTRADOR: 'coordinador', DOCENTE: 'docente', ESTUDIANTE: 'estudiante', DIRECTIVO: 'directivo' };
+
+const state = {
+  screen: 'inicio',
+  usuario: null,      // perfil real (GET /auth/me): {id, nombre, email, rol, grupoId}
+  role: null,          // versión interna en minúscula (ver ROLE_MAP), usada por NAV/ICONS
+  proyecto: null,      // proyecto activo (primer resultado de /proyectos, o el EN_IMPLEMENTACION)
+  cache: {},           // datos ya cargados por pantalla, para no repetir peticiones en cada render
+  loading: false,
+  loadError: null,
+  sidebarOpen: false,
+  checklist: { recursos: false, espacio: false, roles: false, meta: false },
+  flowStep: 0, // 0=no iniciado, 1=prep,2=inicio,3=impl,4=evidencia,5=cierre,6=hecho
+  cierre: { participacion: null, colaboracion: null, autonomia: null, metaSmart: null, dificultad: null, ajuste: '', evidenciaTexto: '' },
+  _indTab: 'INSTITUCIONAL',
+  _crear: { docente: false, estudiante: false },
+  _passwordGenerada: null,
+};
+
+const ICONS = {
+  inicio:'⌂', proyecto:'◇', fases:'◷', actividades:'▤', docentes:'◈', estudiantes:'◉',
+  grupos:'▦', indicadores:'▲', evaluacion:'✓', evidencias:'▣', riesgos:'⚠', mejora:'↻',
+  reportes:'▧', validacion:'✦', config:'⚙', hoy:'☼', bitacora:'✎', asistente:'✺', retro:'✉'
+};
+
+const NAV = {
+  coordinador: [
+    ['inicio','Inicio','inicio'], ['fases','Fases','fases'],
+    ['actividades','Actividades','actividades'], ['docentes','Docentes','docentes'], ['estudiantes','Estudiantes','estudiantes'],
+    ['grupos','Grupos','grupos'], ['indicadores','Indicadores','indicadores'], ['evaluacion','Evaluación','evaluacion'],
+    ['evidencias','Evidencias','evidencias'], ['riesgos','Riesgos','riesgos'], ['mejora','Acciones de mejora','mejora'],
+    ['reportes','Reportes','reportes'], ['validacion','Validación de expertos','validacion'], ['config','Configuración','config']
+  ],
+  docente: [
+    ['inicio','Inicio','inicio'], ['hoy','Hoy en Aula Viva','hoy'],
+    ['fases','Fases','fases'], ['actividades','Actividades','actividades'], ['grupos','Mis grupos','grupos'],
+    ['bitacora','Bitácoras SMART','bitacora-docente'], ['evidencias','Evidencias','evidencias'], ['indicadores','Indicadores','indicadores'],
+    ['evaluacion','Evaluación','evaluacion'], ['mejora','Acciones de mejora','mejora'], ['reportes','Reportes','reportes']
+  ],
+  estudiante: [
+    ['inicio','Inicio','inicio'], ['actividades','Mi actividad','mi-actividad'],
+    ['bitacora','Mi bitácora','bitacora'], ['evidencias','Mis evidencias','mis-evidencias'], ['retro','Mi retroalimentación','retro']
+  ],
+  directivo: [
+    ['inicio','Dashboard institucional','inicio'], ['fases','Avance por fases','fases'], ['indicadores','Indicadores','indicadores'],
+    ['evidencias','Evidencias agregadas','evidencias-agregadas'], ['riesgos','Alertas y riesgos','riesgos'],
+    ['mejora','Acciones de mejora','mejora'], ['reportes','Informes','reportes']
+  ]
+};
+
+function el(html){ const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstChild; }
+function $(sel, root=document){ return root.querySelector(sel); }
+
+function formatDate(iso){
+  if(!iso) return '—';
+  const d = typeof iso === 'string' ? new Date(iso) : iso;
+  if(isNaN(d)) return '—';
+  return d.toLocaleDateString('es-CO', {day:'2-digit', month:'long', year:'numeric'});
+}
+function pm(valor, sufijo=''){
+  // Nunca se sustituye un dato faltante por 0 (sección 36 de la especificación).
+  return (valor === null || valor === undefined) ? '<span class="pm-tag">PM</span>' : `${valor}${sufijo}`;
+}
+function fmtVal(valor, unidad){
+  // Igual que pm(), pero inserta un espacio antes de la unidad salvo que
+  // sea un símbolo pegado como "%" (ej. "3.6 escala 1-5" vs "76%").
+  if(valor === null || valor === undefined) return '<span class="pm-tag">PM</span>';
+  if(!unidad) return String(valor);
+  const sep = unidad.trim().startsWith('%') ? '' : ' ';
+  return `${valor}${sep}${unidad}`;
+}
+
+// ============================================================
+// SESIÓN / LOGIN REAL
+// ============================================================
+function renderLogin(mensajeError){
+  const root = document.getElementById('root');
+  root.innerHTML = '';
+  const wrap = el(`
+    <div class="login-wrap">
+      <div class="login-card">
+        <div class="login-brand">
+          <div class="brand-mark">AV</div>
+          <div><b>Aula Viva</b><span>Co-Creada · Asistente de implementación</span></div>
+        </div>
+        <div class="field">
+          <label>Correo institucional</label>
+          <input type="text" id="loginEmail" placeholder="nombre@aulaviva.edu.co" autocomplete="username">
+        </div>
+        <div class="field">
+          <label>Contraseña</label>
+          <input type="password" id="loginPassword" placeholder="••••••••" autocomplete="current-password">
+        </div>
+        <div id="loginError" style="display:${mensajeError?'block':'none'}; color:#b0402c; font-size:12px; margin-bottom:12px;">${mensajeError||''}</div>
+        <button class="btn btn-primary btn-block btn-lg" id="btnEntrar">Entrar a Aula Viva</button>
+        <p style="font-size:11px;color:var(--ink-600);margin-top:14px;line-height:1.5;">
+          Si acabas de instalar el sistema, usa las credenciales generadas por <code>npm run prisma:seed</code>
+          (ver consola del backend) y cámbialas apenas ingreses.
+        </p>
+      </div>
+    </div>
+  `);
+  root.appendChild(wrap);
+
+  const btn = $('#btnEntrar');
+  const doLogin = async ()=>{
+    const email = $('#loginEmail').value.trim();
+    const password = $('#loginPassword').value;
+    if(!email || !password){
+      renderLogin('Ingresa tu correo y tu contraseña.');
+      return;
+    }
+    btn.textContent = 'Ingresando…';
+    btn.disabled = true;
+    try{
+      await API.auth.login(email, password);
+      const perfil = await API.auth.me();
+      const sesionActual = API.Sesion.obtener();
+      API.Sesion.guardar({ ...sesionActual, usuario: perfil });
+      state.usuario = perfil;
+      state.role = ROLE_MAP[perfil.rol] || null;
+      await bootstrapProyecto();
+      Realtime.conectar(onNuevaNotificacion);
+      goto('inicio');
+    }catch(err){
+      renderLogin(err.message || 'No se pudo iniciar sesión.');
+    }
+  };
+  btn.onclick = doLogin;
+  $('#loginPassword').addEventListener('keydown', (e)=>{ if(e.key==='Enter') doLogin(); });
+}
+
+async function bootstrapProyecto(){
+  try{
+    const proyectos = await API.proyectos.listar();
+    state.proyecto = proyectos.find(p=>p.estado==='EN_IMPLEMENTACION') || proyectos[0] || null;
+  }catch{
+    state.proyecto = null;
+  }
+}
+
+function onNuevaNotificacion(){
+  // Refresca el contador de la campana sin recargar toda la pantalla.
+  API.notificaciones.contarNoLeidas().then(r=>{
+    state.notifNoLeidas = r.total;
+    const dot = document.querySelector('#btnCampana .badge-dot');
+    if(dot) dot.style.display = state.notifNoLeidas>0 ? 'block' : 'none';
+  }).catch(()=>{});
+}
+
+async function cerrarSesion(){
+  try{ await API.auth.logout(); }catch{}
+  Realtime.desconectar();
+  Object.assign(state, { screen:'inicio', usuario:null, role:null, proyecto:null, cache:{}, flowStep:0 });
+  renderLogin();
+}
+window.cerrarSesion = cerrarSesion;
+
+// ============================================================
+// SHELL
+// ============================================================
+function renderApp(){
+  const root = document.getElementById('root');
+  const nav = NAV[state.role] || [];
+
+  root.innerHTML = '';
+  const shell = el(`
+    <div id="app">
+      <aside class="sidebar ${state.sidebarOpen?'open':''}">
+        <div class="sidebar-brand">
+          <div class="brand-mark">AV</div>
+          <div class="brand-text"><b>Aula Viva</b><span>CO-CREADA</span></div>
+        </div>
+        <nav class="nav" id="navList"></nav>
+        <div class="sidebar-foot">
+          <button class="btn btn-ghost" id="btnLogout" style="padding:0; font-size:12px;">Cerrar sesión</button>
+        </div>
+      </aside>
+      <div class="main">
+        <div class="topbar">
+          <div>
+            <div class="topbar-title" id="topTitle">Inicio</div>
+            <div class="topbar-crumb" id="topCrumb">Aula Viva Co-Creada</div>
+          </div>
+          <div class="topbar-right">
+            <button class="icon-btn" id="btnMenu" title="Menú" style="display:none;">☰</button>
+            <button class="icon-btn" id="btnCampana" title="Alertas">🔔<span class="badge-dot" style="display:none;"></span></button>
+            <div class="user-chip" id="userChip" style="cursor:pointer;">
+              <div class="user-avatar" id="userAvatar">--</div>
+              <span id="userName">—</span>
+            </div>
+          </div>
+        </div>
+        <div class="content"><div class="content-inner" id="content"></div></div>
+      </div>
+    </div>
+  `);
+  root.appendChild(shell);
+
+  const btnMenu = $('#btnMenu');
+  const sidebarEl = $('.sidebar');
+  const overlay = el(`<div id="sidebarOverlay" style="display:none;"></div>`);
+  document.getElementById('app').appendChild(overlay);
+  btnMenu.onclick = ()=>{
+    state.sidebarOpen = !state.sidebarOpen;
+    sidebarEl.classList.toggle('open');
+    overlay.style.display = state.sidebarOpen ? 'block' : 'none';
+  };
+  overlay.onclick = ()=>{ state.sidebarOpen=false; sidebarEl.classList.remove('open'); overlay.style.display='none'; };
+
+  const navList = $('#navList');
+  nav.forEach(([icon,label,screenId])=>{
+    const active = state.screen===screenId;
+    const btn = el(`<button class="nav-item ${active?'active':''}"><span class="nav-icon">${ICONS[icon]||'•'}</span>${label}</button>`);
+    btn.onclick = ()=> goto(screenId);
+    navList.appendChild(btn);
+  });
+
+  $('#btnLogout').onclick = cerrarSesion;
+  $('#btnCampana').onclick = ()=> goto('notificaciones');
+  $('#userChip').onclick = ()=> goto('perfil');
+
+  if(state.usuario){
+    $('#userName').textContent = state.usuario.nombre || state.usuario.email;
+    $('#userAvatar').textContent = (state.usuario.nombre||state.usuario.email||'??').split(' ').map(p=>p[0]).slice(0,2).join('').toUpperCase();
+  }
+  if(state.notifNoLeidas>0){ $('#btnCampana .badge-dot').style.display='block'; }
+
+  const titles = screenTitle(state.screen);
+  $('#topTitle').textContent = titles.title;
+  $('#topCrumb').textContent = titles.crumb;
+
+  renderScreen();
+}
+
+function screenTitle(screen){
+  const map = {
+    inicio: {title: state.role==='docente' ? 'Mi implementación' : 'Inicio', crumb:'Panel principal'},
+    hoy: {title:'Hoy en Aula Viva', crumb:'Docente · Jornada del día'},
+    fases: {title:'Las siete fases', crumb:'Línea de tiempo de implementación'},
+    actividades: {title:'Actividades', crumb:'Gestión de actividades'},
+    'mi-actividad': {title:'Mi actividad', crumb:'Estudiante · Actividad actual'},
+    docentes: {title:'Docentes', crumb:'Gestión de personal docente'},
+    estudiantes: {title:'Estudiantes', crumb:'Gestión de estudiantes'},
+    grupos: {title: state.role==='docente' ? 'Mis grupos' : 'Grupos', crumb:'Grupos del proyecto'},
+    indicadores: {title:'Indicadores', crumb:'Sistema de indicadores'},
+    evaluacion: {title:'Evaluación', crumb:'Institucional · Docente · Estudiantil'},
+    evidencias: {title:'Evidencias', crumb:'Sistema de registro de evidencias'},
+    'evidencias-agregadas': {title:'Evidencias agregadas', crumb:'Vista directiva · Solo lectura'},
+    'mis-evidencias': {title:'Mis evidencias', crumb:'Estudiante'},
+    riesgos: {title: state.role==='directivo' ? 'Alertas y riesgos' : 'Gestión de riesgos', crumb:'Riesgos del proyecto'},
+    mejora: {title:'Acciones de mejora', crumb:'Ciclo de mejoramiento continuo'},
+    reportes: {title:'Reportes', crumb:'Generación de informes'},
+    validacion: {title:'Validación de expertos', crumb:'Etapa previa del proyecto'},
+    config: {title:'Configuración', crumb:'Parámetros del proyecto'},
+    bitacora: {title:'Mi bitácora SMART', crumb:'Estudiante'},
+    'bitacora-docente': {title:'Bitácoras SMART', crumb:'Docente · Consulta de evolución'},
+    retro: {title:'Mi retroalimentación', crumb:'Estudiante'},
+    notificaciones: {title:'Notificaciones', crumb:'Alertas del asistente'},
+    perfil: {title:'Mi perfil', crumb:'Cuenta y contraseña'},
+  };
+  return map[screen] || {title:'Aula Viva', crumb:''};
+}
+
+// ============================================================
+// ENRUTADOR CON CARGA ASÍNCRONA
+// ============================================================
+async function goto(screen){
+  state.screen = screen;
+  state.sidebarOpen = false;
+  state.loadError = null;
+
+  // Reinicia el flujo de ejecución de actividad al salir de "hoy".
+  if(screen !== 'hoy'){ state.flowStep = 0; }
+
+  state.loading = true;
+  renderApp();
+  try{
+    await cargarDatosPantalla(screen);
+  }catch(err){
+    state.loadError = (err && err.message) || 'No se pudo cargar la información. Verifica tu conexión con el servidor.';
+  }
+  state.loading = false;
+  renderApp();
+}
+window.goto = goto;
+
+async function recargarPantallaActual(){
+  await goto(state.screen);
+}
+window.recargarPantallaActual = recargarPantallaActual;
+
+function renderScreen(){
+  const c = $('#content');
+
+  if(state.loading){
+    c.innerHTML = `<div style="padding:60px 0; text-align:center; color:var(--ink-600); font-size:13px;">Cargando…</div>`;
+    return;
+  }
+  if(state.loadError){
+    c.innerHTML = `
+      <div class="card" style="border-color:#e3a08f; background:rgba(217,99,79,.06);">
+        <div class="card-title" style="color:#b0402c;">No se pudo cargar esta pantalla</div>
+        <p style="font-size:13px; margin-bottom:14px;">${state.loadError}</p>
+        <button class="btn btn-secondary" onclick="recargarPantallaActual()">Reintentar</button>
+      </div>`;
+    return;
+  }
+
+  let html = '';
+  switch(state.screen){
+    case 'inicio':
+      if(state.role==='docente') html = screenDocenteInicio();
+      else if(state.role==='estudiante') html = screenEstudianteInicio();
+      else if(state.role==='directivo') html = screenDashboardEjecutivo();
+      else html = screenDashboardInstitucional();
+      break;
+    case 'hoy': html = screenHoyEnAulaViva(); break;
+    case 'fases': html = screenFases(); break;
+    case 'actividades': html = screenActividades(); break;
+    case 'mi-actividad': html = screenMiActividad(); break;
+    case 'docentes': html = screenDocentes(); break;
+    case 'estudiantes': html = screenEstudiantes(); break;
+    case 'grupos': html = screenGrupos(); break;
+    case 'indicadores': html = screenIndicadores(); break;
+    case 'evaluacion': html = screenEvaluacion(); break;
+    case 'evidencias': case 'evidencias-agregadas': case 'mis-evidencias': html = screenEvidencias(); break;
+    case 'riesgos': html = screenRiesgos(); break;
+    case 'mejora': html = screenAccionesMejora(); break;
+    case 'reportes': html = screenReportes(); break;
+    case 'validacion': html = screenValidacionExpertos(); break;
+    case 'config': html = screenConfig(); break;
+    case 'bitacora': html = screenBitacoraSmart(); break;
+    case 'bitacora-docente': html = screenBitacoraDocenteVista(); break;
+    case 'retro': html = screenRetroalimentacion(); break;
+    case 'notificaciones': html = screenNotificaciones(); break;
+    case 'perfil': html = screenPerfil(); break;
+    default: html = `<p>Pantalla no encontrada.</p>`;
+  }
+  c.innerHTML = html;
+  bindScreenEvents();
+}
+
+// ============================================================
+// CARGA DE DATOS POR PANTALLA
+// ============================================================
+// Se ejecuta UNA vez al navegar a la pantalla (goto). Los renders
+// posteriores disparados por interacciones locales (checklist, escalas,
+// tabs) leen de state.cache sin volver a pedir datos al servidor.
+async function cargarDatosPantalla(screen){
+  const proyectoId = state.proyecto?.id;
+
+  switch(screen){
+    case 'inicio': {
+      if(state.role==='docente'){
+        const [recomendacion, actividadesHoy, actividadesDocente, notifs] = await Promise.all([
+          API.asistente.queHagoAhora().catch(()=>null),
+          API.actividades.hoy().catch(()=>[]),
+          API.actividades.listar({ responsableId: state.usuario.id }).catch(()=>[]),
+          API.notificaciones.listar(true).catch(()=>[]),
+        ]);
+        let tendencia = null;
+        const indicadorRef = actividadesHoy[0]?.indicadores?.[0]?.indicador;
+        if(indicadorRef){ tendencia = await API.asistente.queEstaPasando(indicadorRef.id).catch(()=>null); }
+        state.cache.inicio = { recomendacion, actividadesHoy, actividadesDocente, notifs, tendencia };
+      } else if(state.role==='estudiante'){
+        const [actividades, bitacora, notifs] = await Promise.all([
+          API.actividades.listar({ grupoId: state.usuario.grupoId }).catch(()=>[]),
+          API.bitacoras.miBitacora().catch(()=>null),
+          API.notificaciones.listar(true).catch(()=>[]),
+        ]);
+        state.cache.inicio = { actividades, bitacora, notifs };
+      } else if(proyectoId){
+        const [panel, indInst, indDoc, indEst, riesgos, notifs] = await Promise.all([
+          API.proyectos.panelImplementacion(proyectoId).catch(()=>null),
+          API.indicadores.listar({ nivel:'INSTITUCIONAL' }).catch(()=>[]),
+          API.indicadores.listar({ nivel:'DOCENTE' }).catch(()=>[]),
+          API.indicadores.listar({ nivel:'ESTUDIANTIL' }).catch(()=>[]),
+          API.riesgos.listar(proyectoId).catch(()=>[]),
+          API.notificaciones.listar(true).catch(()=>[]),
+        ]);
+        state.cache.inicio = { panel, indInst, indDoc, indEst, riesgos, notifs };
+      } else {
+        state.cache.inicio = null;
+      }
+      break;
+    }
+
+    case 'hoy': {
+      const actividades = await API.actividades.hoy();
+      state.cache.actividadHoy = actividades[0] || null;
+      break;
+    }
+
+    case 'fases': {
+      state.cache.fases = proyectoId ? await API.fases.listar(proyectoId) : [];
+      break;
+    }
+
+    case 'actividades': {
+      const filtro = state.role==='docente' ? { responsableId: state.usuario.id } : {};
+      state.cache.actividades = await API.actividades.listar(filtro);
+      break;
+    }
+
+    case 'mi-actividad': {
+      const actividades = await API.actividades.listar({ grupoId: state.usuario.grupoId });
+      const enEjecucion = actividades.find(a=>a.estado==='EN_EJECUCION');
+      const proxima = actividades.find(a=>['NO_INICIADA','PROGRAMADA'].includes(a.estado));
+      state.cache.miActividad = enEjecucion || proxima || actividades[0] || null;
+      break;
+    }
+
+    case 'docentes': {
+      state.cache.docentes = await API.usuarios.listar({ rol:'DOCENTE', limit:100 });
+      break;
+    }
+
+    case 'estudiantes': {
+      const [estudiantes, grupos] = await Promise.all([
+        API.usuarios.listar({ rol:'ESTUDIANTE', limit:200 }),
+        proyectoId ? API.grupos.listar(proyectoId) : [],
+      ]);
+      state.cache.estudiantes = { total: estudiantes.total, grupos };
+      break;
+    }
+
+    case 'grupos': {
+      state.cache.grupos = state.role==='docente'
+        ? await API.grupos.misGrupos()
+        : (proyectoId ? await API.grupos.listar(proyectoId) : []);
+      break;
+    }
+
+    case 'indicadores': {
+      state.cache.indicadores = await API.indicadores.listar({ nivel: state._indTab });
+      break;
+    }
+
+    case 'evaluacion': {
+      state.cache.evaluacion = await API.indicadores.evaluacion();
+      break;
+    }
+
+    case 'evidencias': case 'evidencias-agregadas': {
+      state.cache.evidencias = await API.evidencias.listar({});
+      break;
+    }
+
+    case 'mis-evidencias': {
+      const todas = await API.evidencias.listar({ grupoId: state.usuario.grupoId });
+      state.cache.evidencias = todas.filter(e => e.responsable?.id === state.usuario.id);
+      break;
+    }
+
+    case 'riesgos': {
+      state.cache.riesgos = proyectoId ? await API.riesgos.listar(proyectoId) : [];
+      break;
+    }
+
+    case 'mejora': {
+      const filtro = state.role==='docente' ? { responsableId: state.usuario.id } : {};
+      state.cache.acciones = await API.accionesMejora.listar(filtro);
+      break;
+    }
+
+    case 'reportes': {
+      // No requiere datos previos: los enlaces de descarga se arman al vuelo.
+      break;
+    }
+
+    case 'validacion': {
+      state.cache.validacion = proyectoId ? await API.validacionExpertos.ultima(proyectoId) : null;
+      break;
+    }
+
+    case 'config': {
+      state.cache.config = state.proyecto;
+      break;
+    }
+
+    case 'bitacora': {
+      state.cache.bitacora = await API.bitacoras.miBitacora().catch(()=>null);
+      break;
+    }
+
+    case 'bitacora-docente': {
+      const grupos = await API.grupos.misGrupos();
+      const grupo = grupos[0] || null;
+      state.cache.bitacoraDocente = grupo ? { grupo, resumen: await API.bitacoras.resumenGrupo(grupo.id) } : null;
+      break;
+    }
+
+    case 'retro': {
+      const evidencias = await API.evidencias.listar({ grupoId: state.usuario.grupoId });
+      const propias = evidencias
+        .filter(e => e.responsable?.id === state.usuario.id && e.estado !== 'PENDIENTE')
+        .sort((a,b)=> new Date(b.fecha) - new Date(a.fecha));
+      state.cache.retro = propias[0] || null;
+      break;
+    }
+
+    case 'notificaciones': {
+      state.cache.notificaciones = await API.notificaciones.listar();
+      break;
+    }
+
+    default:
+      break;
+  }
+}
+
+// ============================================================
+// PANTALLA: INICIO DEL DOCENTE ("Mi implementación")
+// ============================================================
+function screenDocenteInicio(){
+  const d = state.cache.inicio;
+  if(!d) return emptyState('Aún no hay datos para mostrar.');
+
+  const completadas = d.actividadesDocente.filter(a=>a.estado==='COMPLETADA').length;
+  const total = d.actividadesDocente.length;
+  const faseActual = d.actividadesHoy[0]?.fase;
+
+  return `
+    <div class="page-head">
+      <h1>Mi implementación</h1>
+      <p>Hola, ${state.usuario.nombre}. Este es el estado actual de tu implementación en Aula Viva Co-Creada.</p>
+    </div>
+
+    <div class="grid grid-4 section-gap">
+      <div class="stat-card">
+        <div class="stat-label">Fase actual</div>
+        <div class="stat-value" style="font-size:18px;">${faseActual ? 'Fase '+faseActual.numero : '—'}</div>
+        <div class="stat-sub">${faseActual ? faseActual.nombre : 'Sin actividad activa hoy'}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Actividades</div>
+        <div class="stat-value">${completadas}/${total}</div>
+        <div class="stat-sub">completadas / asignadas</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Actividades hoy</div>
+        <div class="stat-value">${d.actividadesHoy.length}</div>
+        <div class="stat-sub">programadas para hoy</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Notificaciones</div>
+        <div class="stat-value">${d.notifs.length}</div>
+        <div class="stat-sub">sin leer</div>
+      </div>
+    </div>
+
+    <div class="two-col section-gap">
+      <div>
+        <div class="card section-gap">
+          <div class="card-title">¿Qué hago ahora?</div>
+          <div class="assistant-box">
+            <div class="assistant-label"><span class="assistant-pulse"></span>Recomendación del asistente</div>
+            <div class="assistant-msg">${d.recomendacion?.mensaje || 'No hay recomendaciones en este momento.'}</div>
+          </div>
+          <button class="btn btn-primary" style="margin-top:14px;" id="btnIrHoy">Ir a Hoy en Aula Viva →</button>
+        </div>
+
+        ${d.tendencia ? `
+        <div class="card">
+          <div class="card-title">¿Qué está pasando?</div>
+          <p style="font-size:13.5px; line-height:1.6; color:var(--ink-900);">${d.tendencia.mensaje}</p>
+        </div>` : ''}
+      </div>
+
+      <div>
+        <div class="card section-gap">
+          <div class="card-title">Alertas</div>
+          ${d.notifs.length
+            ? d.notifs.map(n=>`<div class="alert-item ${n.nivel==='ALTA'?'alta':''}">⚠ ${n.mensaje}</div>`).join('')
+            : `<p style="font-size:12.5px; color:var(--ink-600);">No tienes alertas pendientes.</p>`}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================
+// PANTALLA: HOY EN AULA VIVA
+// ============================================================
+function screenHoyEnAulaViva(){
+  if(state.flowStep > 0) return renderFlujoActividad();
+
+  const a = state.cache.actividadHoy;
+  if(!a){
+    return `
+      <div class="page-head"><h1>Hoy en Aula Viva</h1><p>Todo lo que necesitas para la jornada de hoy, en un solo lugar.</p></div>
+      ${emptyState('No tienes ninguna actividad programada para hoy.')}
+    `;
+  }
+
+  return `
+    <div class="page-head">
+      <h1>Hoy en Aula Viva</h1>
+      <p>Todo lo que necesitas para la jornada de hoy, en un solo lugar.</p>
+    </div>
+
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:16px;">
+        <div>
+          <span class="badge badge-info"><span class="badge-dot-icon"></span>Fase ${a.fase.numero} · ${a.fase.nombre}</span>
+          <h2 style="font-family:var(--font-display); font-size:20px; margin-top:10px; color:var(--moss-900);">${a.nombre}</h2>
+          <div class="stat-sub" style="margin-top:4px;">Grupo ${a.grupo?.nombre||'—'} · ${formatDate(a.fechaProgramada)} ${a.duracion?'· '+a.duracion:''}</div>
+        </div>
+      </div>
+
+      <p style="font-size:13.5px; line-height:1.6; margin-bottom:18px;"><b>Objetivo:</b> ${a.objetivo}</p>
+
+      <div class="grid grid-2 section-gap">
+        <div>
+          <div class="card-title">Recursos</div>
+          <ul style="font-size:12.5px; line-height:1.9; padding-left:18px; color:var(--ink-900);">
+            ${(a.recursos||[]).map(r=>`<li>${r}</li>`).join('') || '<li>Sin recursos configurados</li>'}
+          </ul>
+        </div>
+        <div>
+          <div class="card-title">Roles</div>
+          <ul style="font-size:12.5px; line-height:1.9; padding-left:18px; color:var(--ink-900);">
+            ${(a.roles||[]).map(r=>`<li>${r}</li>`).join('') || '<li>Sin roles configurados</li>'}
+          </ul>
+        </div>
+      </div>
+
+      <div class="grid grid-2 section-gap">
+        <div>
+          <div class="card-title">Metodología</div>
+          <p style="font-size:12.5px; color:var(--ink-900);">${a.metodologia || '—'}</p>
+        </div>
+        <div>
+          <div class="card-title">Evidencia esperada</div>
+          <p style="font-size:12.5px; color:var(--ink-900);">${a.evidenciaRequerida ? (a.productoEsperado || 'Sí, ver instrucciones al cerrar la sesión') : 'No requiere evidencia'}</p>
+        </div>
+      </div>
+
+      <div class="card" style="background:var(--paper-100); border:1px dashed var(--line);">
+        <div class="card-title">Meta SMART</div>
+        <p style="font-size:12.5px; color:var(--ink-900);">${a.metaSmart || 'Sin definir'}</p>
+      </div>
+
+      <button class="btn btn-primary btn-lg btn-block" style="margin-top:20px;" id="btnComenzar">Comenzar actividad</button>
+    </div>
+  `;
+}
+
+// ============================================================
+// FLUJO DE EJECUCIÓN DE ACTIVIDAD (pasos 1-5) — con backend real
+// ============================================================
+function renderFlujoActividad(){
+  const a = state.cache.actividadHoy;
+  const steps = ['Preparación','Inicio','Implementación','Evidencia','Cierre'];
+  const stepper = `
+    <div style="display:flex; gap:6px; margin-bottom:22px;">
+      ${steps.map((s,i)=>{
+        const n = i+1;
+        const st = n < state.flowStep ? 'done' : n===state.flowStep ? 'active' : 'pending';
+        return `<div style="flex:1; text-align:center;">
+          <div style="height:4px; border-radius:4px; background:${st==='pending'?'var(--line)':st==='active'?'var(--moss-500)':'var(--growth-500)'}; margin-bottom:6px;"></div>
+          <div style="font-size:10px; font-weight:600; color:${st==='pending'?'var(--ink-600)':'var(--moss-900)'};">${n}. ${s}</div>
+        </div>`;
+      }).join('')}
+    </div>`;
+
+  let body = '';
+  if(state.flowStep===1) body = pasoPreparacion();
+  else if(state.flowStep===2) body = pasoInicio();
+  else if(state.flowStep===3) body = pasoImplementacion();
+  else if(state.flowStep===4) body = pasoEvidencia();
+  else if(state.flowStep===5) body = pasoCierre();
+  else if(state.flowStep===6) body = pasoConfirmacion();
+
+  return `<div class="page-head"><h1>${a.nombre}</h1><p>Grupo ${a.grupo?.nombre||'—'} · ${formatDate(a.fechaProgramada)}</p></div>${stepper}<div class="card" id="flujoCard">${body}</div>`;
+}
+
+function pasoPreparacion(){
+  const items = [
+    ['recursos','Recursos preparados'], ['espacio','Espacio preparado'],
+    ['roles','Roles definidos'], ['meta','Meta SMART preparada'],
+  ];
+  return `
+    <div class="card-title">Paso 1 · Preparación</div>
+    ${items.map(([key,label])=>`
+      <div class="checklist-item" data-check="${key}" style="cursor:pointer;">
+        <div class="check-box ${state.checklist[key]?'checked':''}"></div>
+        <span>${label}</span>
+      </div>
+    `).join('')}
+    <button class="btn btn-primary btn-block" style="margin-top:18px;" id="btnNextStep" ${Object.values(state.checklist).every(Boolean)?'':'disabled'}>Continuar a Inicio →</button>
+  `;
+}
+
+function pasoInicio(){
+  const a = state.cache.actividadHoy;
+  return `
+    <div class="card-title">Paso 2 · Inicio</div>
+    <p style="font-size:13px; color:var(--ink-600); margin-bottom:12px;">Instrucciones de la actividad para compartir con el grupo:</p>
+    <div class="card" style="background:var(--paper-100);">
+      <p style="font-size:13.5px; line-height:1.7;">${a.descripcion || a.objetivo}</p>
+    </div>
+    <button class="btn btn-primary btn-block" style="margin-top:18px;" id="btnNextStep">Iniciar implementación →</button>
+  `;
+}
+
+function pasoImplementacion(){
+  return `
+    <div class="card-title">Paso 3 · Implementación</div>
+    <p style="font-size:13px; color:var(--ink-600); margin-bottom:14px;">Observa el desarrollo de la actividad. Los detalles finos (participación, colaboración, autonomía) se registran en el cierre de sesión, al final.</p>
+    <div class="field">
+      <label>Observaciones libres (opcional, quedan en tus notas de esta sesión)</label>
+      <textarea id="observacionesLibres" placeholder="Ej: El equipo 2 tuvo dificultad para ponerse de acuerdo en el diseño inicial..."></textarea>
+    </div>
+    <button class="btn btn-primary btn-block" id="btnNextStep">Continuar a Evidencia →</button>
+  `;
+}
+
+function pasoEvidencia(){
+  return `
+    <div class="card-title">Paso 4 · Evidencia</div>
+    <p style="font-size:13px; color:var(--ink-600); margin-bottom:14px;">La carga de archivos (fotos, documentos) llega en el siguiente paso técnico del proyecto. Por ahora, describe la evidencia en texto — queda registrada igual.</p>
+    <div class="field">
+      <label>Descripción de la evidencia</label>
+      <textarea id="evidenciaDescripcion" placeholder="Ej: Prototipo funcional construido por el equipo 2, generó 1.2W en la prueba final."></textarea>
+    </div>
+    <button class="btn btn-primary btn-block" style="margin-top:6px;" id="btnNextStep">Continuar a Cierre →</button>
+  `;
+}
+
+function pasoCierre(){
+  const scales = ['participacion','colaboracion','autonomia'];
+  const scaleLabels = {
+    participacion:'¿Cómo fue la participación?',
+    colaboracion:'¿Cómo fue la colaboración?',
+    autonomia:'¿Cómo fue la autodisciplina / autonomía observada?'
+  };
+  const dificultades = ['Tiempo insuficiente','Falta de materiales','Conflicto en equipos','Dificultad técnica','Ninguna'];
+
+  return `
+    <div class="card-title">Cierre de sesión de aula</div>
+    <p style="font-size:12px; color:var(--ink-600); margin-bottom:18px;">Este formulario toma menos de dos minutos.</p>
+
+    ${scales.map(key=>`
+      <div class="field">
+        <label>${scaleLabels[key]}</label>
+        <div class="scale-row" data-scale="${key}">
+          ${[1,2,3,4,5].map(n=>`<div class="scale-opt ${state.cierre[key]===n?'selected':''}" data-val="${n}">${n}</div>`).join('')}
+        </div>
+      </div>
+    `).join('')}
+
+    <div class="field">
+      <label>¿Se cumplieron las metas SMART?</label>
+      <div class="choice-row" data-choice="metaSmart">
+        ${['Sí','Parcialmente','No'].map(v=>`<div class="choice-pill ${state.cierre.metaSmart===v?'selected':''}" data-val="${v}">${v}</div>`).join('')}
+      </div>
+    </div>
+
+    <div class="field">
+      <label>¿Cuál fue la principal dificultad?</label>
+      <div class="choice-row" data-choice="dificultad">
+        ${dificultades.map(v=>`<div class="choice-pill ${state.cierre.dificultad===v?'selected':''}" data-val="${v}">${v}</div>`).join('')}
+      </div>
+    </div>
+
+    <div class="field">
+      <label>¿Qué debería ajustarse?</label>
+      <textarea id="ajusteText" placeholder="Campo abierto...">${state.cierre.ajuste}</textarea>
+    </div>
+
+    <div id="cierreErrorBox" style="display:none; color:#b0402c; font-size:12.5px; margin-bottom:12px;"></div>
+    <button class="btn btn-primary btn-block btn-lg" id="btnGuardarCierre">Guardar cierre de sesión</button>
+  `;
+}
+
+function pasoConfirmacion(){
+  const r = state.cache.ultimoCierre;
+  if(!r) return emptyState('No se encontró el resultado del cierre.');
+  const { resumen, paraLaProximaSesion } = r;
+  const metaLabel = { SI:'Sí', PARCIALMENTE:'Parcialmente', NO:'No' }[resumen.metaSmartCumplida] || resumen.metaSmartCumplida;
+  return `
+    <div style="text-align:center; padding:30px 10px;">
+      <div style="font-size:40px; margin-bottom:12px;">✓</div>
+      <h2 style="font-family:var(--font-display); font-size:20px; color:var(--moss-900); margin-bottom:10px;">Cierre guardado correctamente</h2>
+      <p style="font-size:13px; color:var(--ink-600); max-width:420px; margin:0 auto 20px;">
+        Se actualizaron los indicadores correspondientes, se registró la evidencia y se evaluaron las reglas del asistente pedagógico.
+      </p>
+
+      <div class="card" style="text-align:left; max-width:460px; margin:0 auto 20px;">
+        <div class="card-title">Lo registrado hoy</div>
+        <div class="ind-row"><div class="ind-top"><span class="ind-name">Participación</span><span class="ind-nums"><b>${resumen.participacion}</b>/5</span></div></div>
+        <div class="ind-row"><div class="ind-top"><span class="ind-name">Colaboración</span><span class="ind-nums"><b>${resumen.colaboracion}</b>/5</span></div></div>
+        <div class="ind-row"><div class="ind-top"><span class="ind-name">Autodisciplina</span><span class="ind-nums"><b>${resumen.autonomia}</b>/5</span></div></div>
+        <div class="ind-row"><div class="ind-top"><span class="ind-name">Meta SMART</span><span class="ind-nums">${resumen.metaSmartCumplida}</span></div></div>
+      </div>
+
+      <div class="assistant-box" style="text-align:left; max-width:460px; margin:0 auto;">
+        <div class="assistant-label"><span class="assistant-pulse"></span>Para la próxima sesión</div>
+        <div class="assistant-msg">${paraLaProximaSesion}</div>
+      </div>
+
+      <button class="btn btn-secondary" style="margin-top:22px;" id="btnVolverInicio">Volver a Mi implementación</button>
+    </div>
+  `;
+}
+
+function emptyState(mensaje){
+  return `<div class="card" style="text-align:center; padding:40px 20px; color:var(--ink-600); font-size:13px;">${mensaje}</div>`;
+}
+
+// ============================================================
+// PANTALLA: LAS SIETE FASES
+// ============================================================
+function screenFases(){
+  const fases = state.cache.fases || [];
+  if(!fases.length) return emptyState('Aún no hay un proyecto configurado con fases.');
+
+  const estadoInfo = { COMPLETADA:['done','✓','Completada','badge-ok'], EN_EJECUCION:['active',null,'En ejecución','badge-info'], NO_INICIADA:['pending',null,'No iniciada','badge-neutral'] };
+
+  let ringsWithConnectors = '';
+  fases.forEach((f,i)=>{
+    const [cls, mark] = estadoInfo[f.estado] || estadoInfo.NO_INICIADA;
+    ringsWithConnectors += `<div class="phase-node ${cls}"><div class="phase-ring">${mark || f.numero}</div><div class="phase-node-label">${f.nombre}</div><div class="phase-node-period">${f.periodo}</div></div>`;
+    if(i < fases.length-1) ringsWithConnectors += `<div class="phase-connector ${f.estado==='COMPLETADA'?'filled':''}"></div>`;
+  });
+
+  return `
+    <div class="page-head"><h1>Las siete fases</h1><p>Ciclo de implementación: planificar → preparar → implementar → observar → registrar → evaluar → interpretar → ajustar → volver a implementar.</p></div>
+
+    <div class="card section-gap"><div class="phase-ring-wrap">${ringsWithConnectors}</div></div>
+
+    <div class="grid grid-2">
+      ${fases.map(f=>{
+        const [,, label, badgeClass] = estadoInfo[f.estado] || estadoInfo.NO_INICIADA;
+        return `
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start;">
+            <div>
+              <span class="badge ${badgeClass}"><span class="badge-dot-icon"></span>${label}</span>
+              <h3 style="font-family:var(--font-display); font-size:16px; margin-top:8px; color:var(--moss-900);">Fase ${f.numero}: ${f.nombre}</h3>
+            </div>
+            <span class="stat-sub">${f.periodo}</span>
+          </div>
+          <p style="font-size:12.5px; color:var(--ink-600); margin:10px 0;">${f.objetivo}</p>
+          <div class="progress-track" style="margin-bottom:8px;"><div class="progress-fill" style="width:${f.avance}%"></div></div>
+          <div class="stat-sub">${f.avance}% de avance · ${f._count?.actividades ?? 0} actividad(es)</div>
+        </div>`;
+      }).join('')}
+    </div>
+  `;
+}
+
+// ============================================================
+// PANTALLA: ACTIVIDADES
+// ============================================================
+function screenActividades(){
+  const actividades = state.cache.actividades || [];
+  const estadoBadge = (e)=>({COMPLETADA:'badge-ok', EN_EJECUCION:'badge-info', REQUIERE_AJUSTE:'badge-danger'}[e] || 'badge-neutral');
+  const estadoLabel = (e)=>({NO_INICIADA:'No iniciada', PROGRAMADA:'Programada', EN_EJECUCION:'En ejecución', COMPLETADA:'Completada', REQUIERE_AJUSTE:'Requiere ajuste', CANCELADA:'Cancelada'}[e] || e);
+
+  if(!actividades.length) return `<div class="page-head"><h1>Actividades</h1></div>${emptyState('No hay actividades registradas todavía.')}`;
+
+  return `
+    <div class="page-head"><h1>Actividades</h1><p>Cada actividad está vinculada a una fase y produce evidencias asociadas a indicadores.</p></div>
+    <div class="card">
+      <table class="data-table">
+        <thead><tr><th>Actividad</th><th>Fase</th><th>Grupo</th><th>Fecha</th><th>Estado</th></tr></thead>
+        <tbody>
+          ${actividades.map(a=>`
+            <tr>
+              <td style="font-weight:600;">${a.nombre}</td>
+              <td>Fase ${a.fase?.numero ?? '—'}</td>
+              <td>${a.grupo?.nombre ?? '—'}</td>
+              <td>${formatDate(a.fechaProgramada)}</td>
+              <td><span class="badge ${estadoBadge(a.estado)}"><span class="badge-dot-icon"></span>${estadoLabel(a.estado)}</span></td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function screenMiActividad(){
+  const a = state.cache.miActividad;
+  if(!a) return `<div class="page-head"><h1>Mi actividad</h1></div>${emptyState('No hay actividades registradas para tu grupo todavía.')}`;
+  return `
+    <div class="page-head"><h1>Mi actividad</h1><p>Lo que tu equipo está trabajando.</p></div>
+    <div class="card">
+      <h3 style="font-family:var(--font-display); font-size:18px; color:var(--moss-900);">${a.nombre}</h3>
+      <p style="font-size:13px; color:var(--ink-600); margin:8px 0 16px;">${a.objetivo}</p>
+      <div class="card-title">Meta SMART</div>
+      <p style="font-size:13px; line-height:1.7;">${a.metaSmart || 'Sin definir todavía.'}</p>
+      <button class="btn btn-primary" style="margin-top:16px;" onclick="goto('bitacora')">Ir a mi bitácora SMART →</button>
+    </div>
+  `;
+}
+
+// ============================================================
+// PANTALLAS: DOCENTES / ESTUDIANTES / GRUPOS
+// ============================================================
+function generarPasswordTemporal(){
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  let out = '';
+  for(let i=0;i<10;i++) out += chars[Math.floor(Math.random()*chars.length)];
+  return out + '!';
+}
+
+function avisoPasswordGenerada(){
+  const p = state._passwordGenerada;
+  if(!p) return '';
+  return `
+    <div class="assistant-box section-gap">
+      <div class="assistant-label"><span class="assistant-pulse"></span>Cuenta creada</div>
+      <div class="assistant-msg">
+        <b>${p.nombre}</b> (${p.email})<br>
+        Contraseña temporal: <code style="background:rgba(255,255,255,.15); padding:2px 8px; border-radius:4px;">${p.password}</code><br>
+        <span style="font-size:11.5px; opacity:.85;">Cópiala y compártela de forma segura por fuera de la app — no vuelve a mostrarse. La persona podrá cambiarla luego desde su perfil.</span>
+      </div>
+    </div>
+  `;
+}
+
+function formularioCrearUsuario(rol, grupos){
+  const etiqueta = rol==='DOCENTE' ? 'docente' : 'estudiante';
+  return `
+    <div class="card section-gap" style="border:1px dashed var(--line); background:var(--paper-100);">
+      <div class="card-title">Nuevo ${etiqueta}</div>
+      <div class="grid grid-2">
+        <div class="field"><label>Nombre completo</label><input type="text" id="nuevoNombre" placeholder="Ej: Ana Torres"></div>
+        <div class="field"><label>Correo</label><input type="text" id="nuevoEmail" placeholder="ana.torres@aulaviva.edu.co"></div>
+      </div>
+      ${rol==='ESTUDIANTE' ? `
+      <div class="field">
+        <label>Grupo</label>
+        <select id="nuevoGrupo">
+          <option value="">Selecciona un grupo</option>
+          ${(grupos||[]).map(g=>`<option value="${g.id}">${g.nombre}</option>`).join('')}
+        </select>
+      </div>` : ''}
+      <div id="crearUsuarioError" style="display:none;color:#b0402c;font-size:12px;margin-bottom:10px;"></div>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-primary" id="btnCrearUsuario" data-rol="${rol}">Crear ${etiqueta}</button>
+        <button class="btn btn-secondary" id="btnCancelarCrear">Cancelar</button>
+      </div>
+    </div>
+  `;
+}
+
+function screenDocentes(){
+  const docentes = state.cache.docentes?.items || [];
+  return `
+    <div class="page-head" style="display:flex; justify-content:space-between; align-items:flex-start;">
+      <div><h1>Docentes</h1><p>Docentes vinculados a la implementación.</p></div>
+      ${!state._crear.docente ? `<button class="btn btn-primary" id="btnMostrarCrearDocente">+ Nuevo docente</button>` : ''}
+    </div>
+    ${state._crear.docente ? formularioCrearUsuario('DOCENTE') : ''}
+    ${avisoPasswordGenerada()}
+    <div class="card">
+      <table class="data-table">
+        <thead><tr><th>Docente</th><th>Correo</th><th>Estado</th></tr></thead>
+        <tbody>${docentes.map(d=>`<tr><td style="font-weight:600;">${d.nombre}</td><td>${d.email}</td><td><span class="badge ${d.activo?'badge-ok':'badge-neutral'}"><span class="badge-dot-icon"></span>${d.activo?'Activo':'Inactivo'}</span></td></tr>`).join('') || '<tr><td colspan="3">Sin docentes registrados.</td></tr>'}</tbody>
+      </table>
+    </div>
+  `;
+}
+
+function screenEstudiantes(){
+  const d = state.cache.estudiantes;
+  return `
+    <div class="page-head" style="display:flex; justify-content:space-between; align-items:flex-start;">
+      <div><h1>Estudiantes</h1><p>La información individual de estudiantes está protegida; esta vista muestra datos agregados.</p></div>
+      ${!state._crear.estudiante ? `<button class="btn btn-primary" id="btnMostrarCrearEstudiante">+ Nuevo estudiante</button>` : ''}
+    </div>
+    ${state._crear.estudiante ? formularioCrearUsuario('ESTUDIANTE', d?.grupos) : ''}
+    ${avisoPasswordGenerada()}
+    <div class="grid grid-3">
+      <div class="stat-card"><div class="stat-label">Total estudiantes</div><div class="stat-value">${d?.total ?? 0}</div></div>
+      <div class="stat-card"><div class="stat-label">Grupos activos</div><div class="stat-value">${d?.grupos?.length ?? 0}</div></div>
+    </div>
+  `;
+}
+
+function screenGrupos(){
+  const grupos = state.cache.grupos || [];
+  if(!grupos.length) return `<div class="page-head"><h1>Grupos</h1></div>${emptyState('No hay grupos configurados todavía.')}`;
+  return `
+    <div class="page-head"><h1>Grupos</h1><p>Grupos participantes en la implementación.</p></div>
+    <div class="grid grid-3">
+      ${grupos.map(g=>`
+        <div class="card">
+          <div class="card-title">Grupo ${g.nombre}</div>
+          <div class="stat-sub" style="margin-bottom:10px;">${g._count?.estudiantes ?? 0} estudiantes · ${g._count?.actividades ?? 0} actividades</div>
+          ${(g.docentes||[]).map(dg=>`<div style="font-size:12px;">Docente: <b>${dg.docente.nombre}</b></div>`).join('')}
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+// ============================================================
+// PANTALLA: INDICADORES
+// ============================================================
+function screenIndicadores(){
+  const tabs = ['INSTITUCIONAL','DOCENTE','ESTUDIANTIL'];
+  const tabLabel = { INSTITUCIONAL:'Institucional', DOCENTE:'Docente', ESTUDIANTIL:'Estudiantil' };
+  const indicadores = state.cache.indicadores || [];
+  const cuantitativos = indicadores.filter(i=>i.tipo==='CUANTITATIVO');
+  const cualitativos = indicadores.filter(i=>i.tipo==='CUALITATIVO');
+
+  return `
+    <div class="page-head"><h1>Sistema de indicadores</h1><p>Los indicadores cuantitativos y cualitativos permanecen separados por nivel: institucional, docente y estudiantil.</p></div>
+    <div class="tabs">${tabs.map(t=>`<button class="tab ${state._indTab===t?'active':''}" data-indtab="${t}">${tabLabel[t]}</button>`).join('')}</div>
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="card-title">Cuantitativos</div>
+        ${cuantitativos.length ? cuantitativos.map(i=>`
+          <div class="ind-row">
+            <div class="ind-top"><span class="ind-name">${i.nombre}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b> / meta ${fmtVal(i.meta, i.unidad)}</span></div>
+            ${i.meta!=null && i.valorActual!=null ? `<div class="progress-track"><div class="progress-fill" style="width:${Math.min(100,(i.valorActual/i.meta)*100)}%; background:${i.valorActual>=i.meta?'linear-gradient(90deg, var(--moss-500), var(--growth-500))':'linear-gradient(90deg, var(--clay-500), var(--amber-500))'}"></div></div>` : ''}
+            <div class="stat-sub" style="margin-top:5px;">Fuente: ${i.fuente}</div>
+          </div>
+        `).join('') : '<p style="font-size:12.5px;color:var(--ink-600);">Sin indicadores cuantitativos en este nivel.</p>'}
+      </div>
+      <div class="card">
+        <div class="card-title">Cualitativos</div>
+        ${cualitativos.length ? cualitativos.map(i=>`
+          <div class="ind-row"><div class="ind-top"><span class="ind-name">${i.nombre}</span></div><div class="stat-sub">Fuente: ${i.fuente}</div></div>
+        `).join('') : '<p style="font-size:12.5px;color:var(--ink-600);">Sin indicadores cualitativos en este nivel.</p>'}
+      </div>
+    </div>
+  `;
+}
+
+function screenEvaluacion(){
+  const indicadores = state.cache.evaluacion || [];
+  const niveles = [['INSTITUCIONAL','Institucional'], ['DOCENTE','Docente'], ['ESTUDIANTIL','Estudiantil']];
+  return `
+    <div class="page-head"><h1>Evaluación</h1><p>Línea base, meta y resultado actual por nivel. Nunca se sustituye un dato faltante por cero.</p></div>
+    ${niveles.map(([key,label])=>{
+      const items = indicadores.filter(i=>i.nivel===key);
+      return `
+      <div class="card section-gap">
+        <div class="card-title">${label}</div>
+        <table class="data-table">
+          <thead><tr><th>Indicador</th><th>Línea base</th><th>Meta</th><th>Resultado actual</th></tr></thead>
+          <tbody>
+            ${items.length ? items.map(i=>`
+              <tr>
+                <td style="font-weight:600;">${i.nombre}</td>
+                <td>${fmtVal(i.lineaBase, i.unidad)}</td>
+                <td>${fmtVal(i.meta, i.unidad)}</td>
+                <td>${fmtVal(i.resultadoActual, i.unidad)}</td>
+              </tr>
+            `).join('') : '<tr><td colspan="4">Sin indicadores en este nivel.</td></tr>'}
+          </tbody>
+        </table>
+      </div>`;
+    }).join('')}
+  `;
+}
+
+// ============================================================
+// PANTALLA: EVIDENCIAS
+// ============================================================
+function screenEvidencias(){
+  const evidencias = state.cache.evidencias || [];
+  const estadoBadge = (e)=>({VALIDADA:'badge-ok', EN_REVISION:'badge-info', PENDIENTE:'badge-warn', REQUIERE_CORRECCION:'badge-danger'}[e] || 'badge-neutral');
+  if(!evidencias.length) return `<div class="page-head"><h1>Evidencias</h1></div>${emptyState('No hay evidencias registradas todavía.')}`;
+  return `
+    <div class="page-head"><h1>${state.screen==='evidencias-agregadas'?'Evidencias agregadas':'Evidencias'}</h1><p>Cada evidencia está relacionada con fase, actividad, grupo, indicador, responsable, fecha y tipo.</p></div>
+    <div class="card">
+      <table class="data-table">
+        <thead><tr><th>Tipo</th><th>Actividad</th><th>Grupo</th><th>Fecha</th><th>Estado</th></tr></thead>
+        <tbody>
+          ${evidencias.map(e=>`
+            <tr>
+              <td>${e.tipo}</td>
+              <td>${e.actividad?.nombre ?? '—'}</td>
+              <td>${e.grupo?.nombre ?? '—'}</td>
+              <td>${formatDate(e.fecha)}</td>
+              <td><span class="badge ${estadoBadge(e.estado)}"><span class="badge-dot-icon"></span>${e.estado}</span></td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+// ============================================================
+// PANTALLA: RIESGOS
+// ============================================================
+function screenRiesgos(){
+  const riesgos = state.cache.riesgos || [];
+  const nivelBadge = (n)=>({BAJO:'badge-ok', MEDIO:'badge-warn', ALTO:'badge-danger', CRITICO:'badge-danger'}[n] || 'badge-neutral');
+  if(!riesgos.length) return `<div class="page-head"><h1>Gestión de riesgos</h1></div>${emptyState('No hay riesgos registrados todavía.')}`;
+  return `
+    <div class="page-head"><h1>${state.role==='directivo'?'Alertas y riesgos':'Gestión de riesgos'}</h1><p>Riesgos identificados en el proyecto, con probabilidad, impacto y acciones preventivas.</p></div>
+    <div class="grid grid-3">
+      ${riesgos.map(r=>`
+        <div class="card">
+          <span class="badge ${nivelBadge(r.nivel)}"><span class="badge-dot-icon"></span>Nivel ${r.nivel}</span>
+          <h4 style="font-size:13.5px; font-weight:600; margin:10px 0 8px;">${r.descripcion}</h4>
+          <div class="stat-sub" style="margin-bottom:4px;">Prob. ${r.probabilidad} · Impacto ${r.impacto}</div>
+          <div class="stat-sub" style="margin-bottom:10px;">Responsable: ${r.responsable?.nombre ?? '—'}</div>
+          ${r.accionPreventiva ? `<div style="font-size:12px; padding-top:10px; border-top:1px solid var(--line);"><b>Acción preventiva:</b> ${r.accionPreventiva}</div>` : ''}
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+// ============================================================
+// PANTALLA: ACCIONES DE MEJORA
+// ============================================================
+function screenAccionesMejora(){
+  const acciones = state.cache.acciones || [];
+  const estadoBadge = (e)=>({COMPLETADA:'badge-ok', VERIFICADA:'badge-ok', EN_EJECUCION:'badge-info', PROPUESTA:'badge-neutral', APROBADA:'badge-warn'}[e] || 'badge-neutral');
+  if(!acciones.length) return `<div class="page-head"><h1>Acciones de mejora</h1></div>${emptyState('No hay acciones de mejora registradas todavía.')}`;
+  return `
+    <div class="page-head"><h1>Acciones de mejora</h1><p>El ciclo de mejora continua: problema → evidencia → causa → acción → resultado.</p></div>
+    ${acciones.map(a=>`
+      <div class="card section-gap">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start;">
+          <h4 style="font-size:14px; font-weight:600; max-width:70%;">${a.problema}</h4>
+          <span class="badge ${estadoBadge(a.estado)}"><span class="badge-dot-icon"></span>${a.estado}</span>
+        </div>
+        <div class="hairline"></div>
+        <div class="grid grid-2">
+          <div><div class="card-title">Evidencia</div><p style="font-size:12.5px;">${a.evidencia || '—'}</p></div>
+          <div><div class="card-title">Causa identificada</div><p style="font-size:12.5px;">${a.causa || '—'}</p></div>
+          <div><div class="card-title">Acción</div><p style="font-size:12.5px;">${a.accion}</p></div>
+          <div><div class="card-title">Responsable</div><p style="font-size:12.5px;">${a.responsable?.nombre ?? '—'}</p></div>
+        </div>
+        ${a.indicador ? `<div class="stat-sub" style="margin-top:10px;">Indicador relacionado: ${a.indicador.nombre}</div>` : ''}
+      </div>
+    `).join('')}
+  `;
+}
+
+// ============================================================
+// PANTALLA: REPORTES
+// ============================================================
+function screenReportes(){
+  const reportesCsv = [
+    ['Indicadores','indicadores', {}], ['Evidencias','evidencias', {}],
+  ];
+  const reportesRiesgo = state.proyecto ? [['Riesgos','riesgos/'+state.proyecto.id, {}]] : [];
+  const reportesAcciones = [['Acciones de mejora','acciones-mejora', {}]];
+  const todos = [...reportesCsv, ...reportesRiesgo, ...reportesAcciones];
+
+  return `
+    <div class="page-head"><h1>Reportes</h1><p>Descarga en CSV a partir de la información registrada. PDF y Excel llegan en una siguiente iteración técnica.</p></div>
+    <div class="grid grid-3">
+      ${todos.map(([label,tipo])=>`
+        <div class="card">
+          <div style="font-weight:600; font-size:13.5px; margin-bottom:12px;">Reporte de ${label.toLowerCase()}</div>
+          <a class="btn btn-secondary btn-block" style="text-decoration:none; text-align:center;" href="${API.reportes.csvUrl(tipo)}" target="_blank" rel="noopener">Descargar CSV</a>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+// ============================================================
+// PANTALLA: VALIDACIÓN DE EXPERTOS
+// ============================================================
+function screenValidacionExpertos(){
+  const v = state.cache.validacion;
+  if(!v) return `<div class="page-head"><h1>Validación inicial del proyecto</h1></div>${emptyState('No se ha registrado una validación de expertos todavía.')}`;
+  return `
+    <div class="page-head"><h1>Validación inicial del proyecto</h1><p>Estos datos pertenecen a la etapa de validación previa del proyecto y no alimentan automáticamente los indicadores de impacto de la implementación.</p></div>
+    <div class="grid grid-4 section-gap">
+      <div class="stat-card"><div class="stat-label">Expertos</div><div class="stat-value">${v.numExpertos}</div></div>
+      <div class="stat-card"><div class="stat-label">Promedio (1-5)</div><div class="stat-value">${v.promedio}</div></div>
+      <div class="stat-card"><div class="stat-label">V de Aiken</div><div class="stat-value">${v.vAiken}</div></div>
+      <div class="stat-card"><div class="stat-label">Consenso</div><div class="stat-value">${v.consenso}%</div></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Concepto final</div>
+      <div style="display:flex; align-items:center; gap:12px;">
+        <span class="badge badge-ok" style="font-size:13px; padding:8px 16px;"><span class="badge-dot-icon"></span>${v.concepto}</span>
+        <span class="stat-sub">Aprobación global: ${v.aprobacion}%</span>
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================
+// PANTALLA: CONFIGURACIÓN
+// ============================================================
+function screenConfig(){
+  const p = state.cache.config;
+  if(!p) return `<div class="page-head"><h1>Configuración</h1></div>${emptyState('No hay un proyecto configurado todavía.')}`;
+  return `
+    <div class="page-head"><h1>Configuración</h1><p>Parámetros generales del proyecto (solo coordinación).</p></div>
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="card-title">Datos del proyecto</div>
+        <div class="field"><label>Nombre del proyecto</label><input type="text" id="cfgNombre" value="${p.nombre}"></div>
+        <div class="field"><label>Población inicial</label><input type="text" id="cfgPoblacion" value="${p.poblacionInicial}"></div>
+        <button class="btn btn-primary" id="btnGuardarConfig">Guardar cambios</button>
+      </div>
+      <div class="card">
+        <div class="card-title">Fases y actividades</div>
+        <p style="font-size:12.5px; color:var(--ink-600); margin-bottom:12px;">Consulta y ajusta las siete fases del proyecto.</p>
+        <button class="btn btn-secondary btn-block" onclick="goto('fases')">Ver fases →</button>
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================
+// PANTALLA: BITÁCORA SMART
+// ============================================================
+function screenBitacoraSmart(){
+  const b = state.cache.bitacora || {};
+  const fields = [
+    ['objetivo','Mi objetivo'], ['medicion','¿Cómo mediré el logro?'], ['acciones','¿Qué acciones realizaré?'],
+    ['recursos','¿Qué recursos necesito?'], ['dificultades','¿Qué dificultades encontré?'],
+    ['aprendizajes','¿Qué aprendí?'], ['ajustes','¿Qué debo ajustar?'], ['evidencia','¿Qué evidencia tengo?'],
+  ];
+  return `
+    <div class="page-head"><h1>Mi bitácora SMART</h1></div>
+    <div class="card">
+      ${fields.map(([key,label])=>`
+        <div class="field">
+          <label>${label}</label>
+          <textarea id="bit_${key}">${b[key] || ''}</textarea>
+        </div>
+      `).join('')}
+      <button class="btn btn-primary" id="btnGuardarBitacora">Guardar bitácora</button>
+    </div>
+  `;
+}
+
+function screenBitacoraDocenteVista(){
+  const d = state.cache.bitacoraDocente;
+  if(!d) return `<div class="page-head"><h1>Bitácoras SMART</h1></div>${emptyState('No tienes grupos asignados todavía.')}`;
+  return `
+    <div class="page-head"><h1>Bitácoras SMART</h1><p>Grupo ${d.grupo.nombre} — última actualización por estudiante.</p></div>
+    <div class="card">
+      <table class="data-table">
+        <thead><tr><th>Estudiante</th><th>Última actualización</th><th>Estado</th></tr></thead>
+        <tbody>
+          ${d.resumen.map(r=>`
+            <tr>
+              <td>${r.nombre}</td>
+              <td>${r.ultimaActualizacion ? formatDate(r.ultimaActualizacion) : '—'}</td>
+              <td><span class="badge ${r.tieneRegistro?'badge-ok':'badge-warn'}"><span class="badge-dot-icon"></span>${r.tieneRegistro?'Actualizada':'Sin registro'}</span></td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function screenRetroalimentacion(){
+  const r = state.cache.retro;
+  return `
+    <div class="page-head"><h1>Mi retroalimentación</h1><p>Comentarios de tu docente sobre tu última evidencia revisada.</p></div>
+    <div class="card">
+      ${r ? `
+      <div class="assistant-box">
+        <div class="assistant-label">✎ Sobre tu evidencia de "${r.tipo}"</div>
+        <div class="assistant-msg">${r.descripcion || 'Sin comentario adicional.'} (${r.estado})</div>
+      </div>` : emptyState('Aún no tienes evidencias revisadas por tu docente.')}
+    </div>
+  `;
+}
+
+function screenNotificaciones(){
+  const notifs = state.cache.notificaciones || [];
+  if(!notifs.length) return `<div class="page-head"><h1>Notificaciones</h1></div>${emptyState('No tienes notificaciones.')}`;
+  return `
+    <div class="page-head"><h1>Notificaciones</h1><button class="btn btn-ghost" id="btnMarcarTodasLeidas">Marcar todas como leídas</button></div>
+    ${notifs.map(n=>`<div class="alert-item ${n.nivel==='ALTA'?'alta':''}" style="${n.leida?'opacity:.55;':''}">⚠ ${n.mensaje}</div>`).join('')}
+  `;
+}
+
+// ============================================================
+// PANTALLA: MI PERFIL (datos de cuenta + cambio de contraseña)
+// ============================================================
+function screenPerfil(){
+  const u = state.usuario;
+  const rolLabel = { ADMINISTRADOR:'Coordinación', DOCENTE:'Docente', ESTUDIANTE:'Estudiante', DIRECTIVO:'Directivo' }[u.rol] || u.rol;
+  return `
+    <div class="page-head"><h1>Mi perfil</h1><p>Datos de tu cuenta y cambio de contraseña.</p></div>
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="card-title">Datos de la cuenta</div>
+        <div class="field"><label>Nombre</label><input type="text" value="${u.nombre}" disabled></div>
+        <div class="field"><label>Correo</label><input type="text" value="${u.email}" disabled></div>
+        <div class="field"><label>Rol</label><input type="text" value="${rolLabel}" disabled></div>
+      </div>
+      <div class="card">
+        <div class="card-title">Cambiar contraseña</div>
+        <div class="field"><label>Contraseña actual</label><input type="password" id="pwActual" placeholder="••••••••" autocomplete="current-password"></div>
+        <div class="field"><label>Contraseña nueva</label><input type="password" id="pwNueva" placeholder="Mínimo 8 caracteres" autocomplete="new-password"></div>
+        <div class="field"><label>Confirmar contraseña nueva</label><input type="password" id="pwConfirmar" placeholder="Repite la contraseña nueva" autocomplete="new-password"></div>
+        <div id="perfilError" style="display:none;color:#b0402c;font-size:12px;margin-bottom:10px;"></div>
+        <div id="perfilOk" style="display:none;color:var(--moss-500);font-size:12px;margin-bottom:10px;">Contraseña actualizada correctamente.</div>
+        <button class="btn btn-primary" id="btnCambiarPassword">Actualizar contraseña</button>
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================
+// DASHBOARD INSTITUCIONAL (coordinador) — "Panel de implementación"
+// ============================================================
+function screenDashboardInstitucional(){
+  const d = state.cache.inicio;
+  if(!d || !d.panel) return emptyState('No hay un proyecto configurado todavía. Ve a Configuración para crear uno.');
+  const { panel, indInst, indDoc, indEst, riesgos, notifs } = d;
+  const fases = panel.fases || [];
+  const estadoInfo = { COMPLETADA:['done','✓'], EN_EJECUCION:['active',null], NO_INICIADA:['pending',null] };
+
+  return `
+    <div class="page-head"><h1>Panel de implementación</h1><p>Vista integral del proyecto Aula Viva Co-Creada.</p></div>
+
+    <div class="grid grid-4 section-gap">
+      <div class="stat-card"><div class="stat-label">Fases completadas</div><div class="stat-value">${panel.resumen.fasesCompletadas}/${panel.resumen.totalFases}</div></div>
+      <div class="stat-card"><div class="stat-label">Evidencias pendientes</div><div class="stat-value">${panel.resumen.evidenciasPendientes}</div></div>
+      <div class="stat-card"><div class="stat-label">Riesgos altos</div><div class="stat-value">${panel.resumen.riesgosAltos}</div></div>
+      <div class="stat-card"><div class="stat-label">Acciones en curso</div><div class="stat-value">${panel.resumen.accionesEnCurso}</div></div>
+    </div>
+
+    <div class="card section-gap">
+      <div class="card-title">Estado de las siete fases</div>
+      <div class="phase-ring-wrap">
+        ${fases.map((f,i)=>{
+          const [cls, mark] = estadoInfo[f.estado] || estadoInfo.NO_INICIADA;
+          let html = `<div class="phase-node ${cls}"><div class="phase-ring">${mark||f.numero}</div><div class="phase-node-label">${f.nombre}</div></div>`;
+          if(i<fases.length-1) html += `<div class="phase-connector ${f.estado==='COMPLETADA'?'filled':''}"></div>`;
+          return html;
+        }).join('')}
+      </div>
+    </div>
+
+    <div class="grid grid-3 section-gap">
+      <div class="card"><div class="card-title">Impacto institucional</div>${indInst.slice(0,3).map(i=>`<div class="ind-row"><div class="ind-top"><span class="ind-name" style="font-size:12px;">${i.nombre}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b></span></div></div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin indicadores.</p>'}</div>
+      <div class="card"><div class="card-title">Impacto docente</div>${indDoc.slice(0,3).map(i=>`<div class="ind-row"><div class="ind-top"><span class="ind-name" style="font-size:12px;">${i.nombre}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b></span></div></div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin indicadores.</p>'}</div>
+      <div class="card"><div class="card-title">Impacto estudiantil</div>${indEst.slice(0,3).map(i=>`<div class="ind-row"><div class="ind-top"><span class="ind-name" style="font-size:12px;">${i.nombre}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b></span></div></div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin indicadores.</p>'}</div>
+    </div>
+
+    <div class="grid grid-2">
+      <div class="card"><div class="card-title">Riesgos</div>${riesgos.slice(0,3).map(r=>`<div class="alert-item ${r.nivel==='ALTO'||r.nivel==='CRITICO'?'alta':''}">⚠ ${r.descripcion}</div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin riesgos registrados.</p>'}</div>
+      <div class="card"><div class="card-title">Alertas</div>${notifs.map(n=>`<div class="alert-item ${n.nivel==='ALTA'?'alta':''}">⚠ ${n.mensaje}</div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin alertas activas.</p>'}</div>
+    </div>
+  `;
+}
+
+// ============================================================
+// DASHBOARD EJECUTIVO (directivo — solo lectura, alto nivel)
+// ============================================================
+function screenDashboardEjecutivo(){
+  const d = state.cache.inicio;
+  if(!d || !d.panel) return emptyState('No hay un proyecto configurado todavía.');
+  const { panel, indInst, indDoc, indEst, riesgos, notifs } = d;
+  const principales = [...indInst.slice(0,2), ...indDoc.slice(0,1), ...indEst.slice(0,1)];
+
+  return `
+    <div class="page-head"><h1>Dashboard ejecutivo</h1><p>Información de alto nivel. No se muestra información individual de estudiantes.</p></div>
+    <div class="grid grid-4 section-gap">
+      <div class="stat-card"><div class="stat-label">Fases completadas</div><div class="stat-value">${panel.resumen.fasesCompletadas}/${panel.resumen.totalFases}</div></div>
+      <div class="stat-card"><div class="stat-label">Riesgos altos</div><div class="stat-value">${panel.resumen.riesgosAltos}</div></div>
+      <div class="stat-card"><div class="stat-label">Evidencias pendientes</div><div class="stat-value">${panel.resumen.evidenciasPendientes}</div></div>
+      <div class="stat-card"><div class="stat-label">Acciones en curso</div><div class="stat-value">${panel.resumen.accionesEnCurso}</div></div>
+    </div>
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="card-title">Indicadores principales</div>
+        ${principales.map(i=>`
+          <div class="ind-row"><div class="ind-top"><span class="ind-name">${i.nombre}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b> / ${fmtVal(i.meta, i.unidad)}</span></div>
+          ${i.meta!=null && i.valorActual!=null ? `<div class="progress-track"><div class="progress-fill" style="width:${Math.min(100,(i.valorActual/i.meta)*100)}%"></div></div>` : ''}</div>
+        `).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin indicadores configurados.</p>'}
+      </div>
+      <div class="card">
+        <div class="card-title">Alertas y riesgos</div>
+        ${[...notifs.map(n=>n.mensaje), ...riesgos.filter(r=>r.nivel==='ALTO'||r.nivel==='CRITICO').map(r=>r.descripcion)].map(m=>`<div class="alert-item alta">⚠ ${m}</div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin alertas activas.</p>'}
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================
+// DASHBOARD ESTUDIANTE
+// ============================================================
+function screenEstudianteInicio(){
+  const d = state.cache.inicio;
+  if(!d) return emptyState('Aún no hay datos para mostrar.');
+  const actividadActual = d.actividades.find(a=>a.estado==='EN_EJECUCION') || d.actividades[0];
+  return `
+    <div class="page-head"><h1>Hola 👋</h1><p>Este es tu espacio en Aula Viva Co-Creada.</p></div>
+    <div class="card section-gap">
+      <div class="card-title">Actividad actual</div>
+      ${actividadActual ? `
+        <h3 style="font-family:var(--font-display); font-size:17px; color:var(--moss-900);">${actividadActual.nombre}</h3>
+        <p style="font-size:12.5px; color:var(--ink-600); margin:6px 0 12px;">${formatDate(actividadActual.fechaProgramada)}</p>
+        <button class="btn btn-primary" onclick="goto('mi-actividad')">Ver mi actividad →</button>
+      ` : '<p style="font-size:12.5px;color:var(--ink-600);">No tienes actividades asignadas todavía.</p>'}
+    </div>
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="card-title">Mi meta SMART</div>
+        <p style="font-size:12.5px; line-height:1.6;">${d.bitacora?.objetivo || 'Aún no has registrado tu meta.'}</p>
+        <button class="btn btn-ghost" onclick="goto('bitacora')">Ver mi bitácora →</button>
+      </div>
+      <div class="card">
+        <div class="card-title">Mi retroalimentación</div>
+        <p style="font-size:12.5px; line-height:1.6; color:var(--ink-600);">Revisa los comentarios de tu docente.</p>
+        <button class="btn btn-ghost" onclick="goto('retro')">Ver retroalimentación →</button>
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================
+// EVENT BINDING — ahora con llamadas reales a la API
+// ============================================================
+function mostrarErrorEnCaja(id, mensaje){
+  const box = document.getElementById(id);
+  if(box){ box.textContent = mensaje; box.style.display = 'block'; }
+}
+
+function bindScreenEvents(){
+  const btnIrHoy = document.getElementById('btnIrHoy');
+  if(btnIrHoy) btnIrHoy.onclick = ()=> goto('hoy');
+
+  // Comenzar actividad -> marca EN_EJECUCION en el backend de una vez.
+  const btnComenzar = document.getElementById('btnComenzar');
+  if(btnComenzar) btnComenzar.onclick = async ()=>{
+    btnComenzar.disabled = true; btnComenzar.textContent = 'Iniciando…';
+    try{
+      await API.actividades.iniciar(state.cache.actividadHoy.id);
+    }catch(err){ console.warn('No se pudo marcar la actividad como iniciada:', err.message); }
+    state.flowStep = 1;
+    renderScreen();
+  };
+
+  document.querySelectorAll('[data-check]').forEach(item=>{
+    item.onclick = ()=>{ state.checklist[item.dataset.check] = !state.checklist[item.dataset.check]; renderScreen(); };
+  });
+
+  const btnNext = document.getElementById('btnNextStep');
+  if(btnNext) btnNext.onclick = ()=>{
+    if(state.flowStep===3){
+      const obs = document.getElementById('observacionesLibres');
+      if(obs) state._observaciones = obs.value;
+    }
+    if(state.flowStep===4){
+      const ev = document.getElementById('evidenciaDescripcion');
+      state._evidenciaDescripcion = ev ? ev.value : '';
+    }
+    state.flowStep++;
+    renderScreen();
+  };
+
+  document.querySelectorAll('[data-scale]').forEach(row=>{
+    row.querySelectorAll('.scale-opt').forEach(opt=>{
+      opt.onclick = ()=>{ state.cierre[row.dataset.scale] = parseInt(opt.dataset.val); renderScreen(); };
+    });
+  });
+
+  document.querySelectorAll('[data-choice]').forEach(row=>{
+    row.querySelectorAll('.choice-pill').forEach(opt=>{
+      opt.onclick = ()=>{ state.cierre[row.dataset.choice] = opt.dataset.val; renderScreen(); };
+    });
+  });
+
+  // Guardar cierre de sesión — llamada real, el corazón del producto.
+  const btnGuardar = document.getElementById('btnGuardarCierre');
+  if(btnGuardar) btnGuardar.onclick = async ()=>{
+    const ajusteEl = document.getElementById('ajusteText');
+    state.cierre.ajuste = ajusteEl ? ajusteEl.value : '';
+
+    if(!state.cierre.participacion || !state.cierre.colaboracion || !state.cierre.autonomia || !state.cierre.metaSmart){
+      mostrarErrorEnCaja('cierreErrorBox', 'Completa las tres escalas y si se cumplieron las metas SMART antes de guardar.');
+      return;
+    }
+
+    const mapaMeta = { 'Sí':'SI', 'Parcialmente':'PARCIALMENTE', 'No':'NO' };
+    btnGuardar.disabled = true; btnGuardar.textContent = 'Guardando…';
+    try{
+      const dto = {
+        actividadId: state.cache.actividadHoy.id,
+        participacion: state.cierre.participacion,
+        colaboracion: state.cierre.colaboracion,
+        autonomia: state.cierre.autonomia,
+        metaSmartCumplida: mapaMeta[state.cierre.metaSmart],
+        dificultadPrincipal: state.cierre.dificultad || undefined,
+        ajusteSugerido: state.cierre.ajuste || undefined,
+        evidenciaTexto: state._evidenciaDescripcion || undefined,
+      };
+      const resultado = await API.cierresSesion.crear(dto);
+      state.cache.ultimoCierre = resultado;
+      state.flowStep = 6;
+      renderScreen();
+    }catch(err){
+      mostrarErrorEnCaja('cierreErrorBox', err.message || 'No se pudo guardar el cierre de sesión.');
+      btnGuardar.disabled = false; btnGuardar.textContent = 'Guardar cierre de sesión';
+    }
+  };
+
+  const btnVolver = document.getElementById('btnVolverInicio');
+  if(btnVolver) btnVolver.onclick = ()=>{
+    state.flowStep = 0;
+    state.checklist = { recursos:false, espacio:false, roles:false, meta:false };
+    state.cierre = { participacion:null, colaboracion:null, autonomia:null, metaSmart:null, dificultad:null, ajuste:'', evidenciaTexto:'' };
+    goto('inicio');
+  };
+
+  document.querySelectorAll('[data-indtab]').forEach(tab=>{
+    tab.onclick = async ()=>{
+      state._indTab = tab.dataset.indtab;
+      state.loading = true; renderApp();
+      try{ await cargarDatosPantalla('indicadores'); } catch(e){ state.loadError = e.message; }
+      state.loading = false; renderApp();
+    };
+  });
+
+  const btnGuardarBitacora = document.getElementById('btnGuardarBitacora');
+  if(btnGuardarBitacora) btnGuardarBitacora.onclick = async ()=>{
+    const dto = {};
+    ['objetivo','medicion','acciones','recursos','dificultades','aprendizajes','ajustes','evidencia'].forEach(k=>{
+      const elx = document.getElementById('bit_'+k);
+      if(elx) dto[k] = elx.value;
+    });
+    btnGuardarBitacora.disabled = true; btnGuardarBitacora.textContent = 'Guardando…';
+    try{ await API.bitacoras.guardar(dto); btnGuardarBitacora.textContent = 'Guardado ✓'; }
+    catch(err){ alert(err.message || 'No se pudo guardar la bitácora.'); btnGuardarBitacora.disabled = false; btnGuardarBitacora.textContent = 'Guardar bitácora'; }
+  };
+
+  const btnGuardarConfig = document.getElementById('btnGuardarConfig');
+  if(btnGuardarConfig) btnGuardarConfig.onclick = async ()=>{
+    const nombre = document.getElementById('cfgNombre').value;
+    const poblacionInicial = document.getElementById('cfgPoblacion').value;
+    btnGuardarConfig.disabled = true;
+    try{
+      await API.proyectos.actualizar(state.proyecto.id, { nombre, poblacionInicial });
+      await bootstrapProyecto();
+      btnGuardarConfig.textContent = 'Guardado ✓';
+    }catch(err){ alert(err.message || 'No se pudo guardar la configuración.'); }
+    btnGuardarConfig.disabled = false;
+  };
+
+  const btnMarcarTodas = document.getElementById('btnMarcarTodasLeidas');
+  if(btnMarcarTodas) btnMarcarTodas.onclick = async ()=>{ await API.notificaciones.marcarTodasLeidas(); recargarPantallaActual(); };
+
+  // Crear usuario (docente/estudiante) desde coordinación.
+  const btnMostrarCrearDocente = document.getElementById('btnMostrarCrearDocente');
+  if(btnMostrarCrearDocente) btnMostrarCrearDocente.onclick = ()=>{ state._crear.docente = true; state._passwordGenerada = null; renderScreen(); };
+
+  const btnMostrarCrearEstudiante = document.getElementById('btnMostrarCrearEstudiante');
+  if(btnMostrarCrearEstudiante) btnMostrarCrearEstudiante.onclick = ()=>{ state._crear.estudiante = true; state._passwordGenerada = null; renderScreen(); };
+
+  const btnCancelarCrear = document.getElementById('btnCancelarCrear');
+  if(btnCancelarCrear) btnCancelarCrear.onclick = ()=>{ state._crear.docente = false; state._crear.estudiante = false; renderScreen(); };
+
+  const btnCrearUsuario = document.getElementById('btnCrearUsuario');
+  if(btnCrearUsuario) btnCrearUsuario.onclick = async ()=>{
+    const rol = btnCrearUsuario.dataset.rol;
+    const nombre = document.getElementById('nuevoNombre').value.trim();
+    const email = document.getElementById('nuevoEmail').value.trim();
+    const grupoSel = document.getElementById('nuevoGrupo');
+    const grupoId = grupoSel ? grupoSel.value : undefined;
+
+    if(!nombre || !email){ mostrarErrorEnCaja('crearUsuarioError', 'Completa nombre y correo.'); return; }
+    if(rol==='ESTUDIANTE' && !grupoId){ mostrarErrorEnCaja('crearUsuarioError', 'Selecciona un grupo.'); return; }
+
+    const password = generarPasswordTemporal();
+    btnCrearUsuario.disabled = true; btnCrearUsuario.textContent = 'Creando…';
+    try{
+      await API.usuarios.crear({ nombre, email, password, rol, grupoId: rol==='ESTUDIANTE' ? grupoId : undefined });
+      state._crear.docente = false; state._crear.estudiante = false;
+      state._passwordGenerada = { nombre, email, password };
+      await cargarDatosPantalla(state.screen);
+      renderApp();
+    }catch(err){
+      mostrarErrorEnCaja('crearUsuarioError', err.message || 'No se pudo crear el usuario.');
+      btnCrearUsuario.disabled = false;
+      btnCrearUsuario.textContent = rol==='DOCENTE' ? 'Crear docente' : 'Crear estudiante';
+    }
+  };
+
+  // Cambiar mi contraseña (pantalla "Mi perfil").
+  const btnCambiarPassword = document.getElementById('btnCambiarPassword');
+  if(btnCambiarPassword) btnCambiarPassword.onclick = async ()=>{
+    const actual = document.getElementById('pwActual').value;
+    const nueva = document.getElementById('pwNueva').value;
+    const confirmar = document.getElementById('pwConfirmar').value;
+    document.getElementById('perfilOk').style.display = 'none';
+
+    if(!actual || !nueva || !confirmar){ mostrarErrorEnCaja('perfilError', 'Completa los tres campos.'); return; }
+    if(nueva.length < 8){ mostrarErrorEnCaja('perfilError', 'La contraseña nueva debe tener al menos 8 caracteres.'); return; }
+    if(nueva !== confirmar){ mostrarErrorEnCaja('perfilError', 'La confirmación no coincide con la contraseña nueva.'); return; }
+
+    document.getElementById('perfilError').style.display = 'none';
+    btnCambiarPassword.disabled = true; btnCambiarPassword.textContent = 'Actualizando…';
+    try{
+      await API.usuarios.cambiarPassword(state.usuario.id, actual, nueva);
+      ['pwActual','pwNueva','pwConfirmar'].forEach(id=> document.getElementById(id).value = '');
+      document.getElementById('perfilOk').style.display = 'block';
+    }catch(err){
+      mostrarErrorEnCaja('perfilError', err.message || 'No se pudo actualizar la contraseña.');
+    }
+    btnCambiarPassword.disabled = false; btnCambiarPassword.textContent = 'Actualizar contraseña';
+  };
+}
+
+// ============================================================
+// INIT — intenta restaurar sesión antes de mostrar el login
+// ============================================================
+async function init(){
+  const sesion = API.Sesion.obtener();
+  if(sesion?.accessToken){
+    try{
+      const perfil = await API.auth.me();
+      state.usuario = perfil;
+      state.role = ROLE_MAP[perfil.rol] || null;
+      await bootstrapProyecto();
+      Realtime.conectar(onNuevaNotificacion);
+      await goto('inicio');
+      return;
+    }catch{
+      API.Sesion.limpiar();
+    }
+  }
+  renderLogin();
+}
+init();

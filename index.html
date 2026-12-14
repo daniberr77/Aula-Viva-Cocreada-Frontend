@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Aula Viva Co-Creada</title>
+<meta name="description" content="Asistente de implementación pedagógica para Aula Viva Co-Creada">
+<meta name="theme-color" content="#132419">
+<link rel="stylesheet" href="styles.css">
+
+<!-- PWA manifest embebido como data URI para portabilidad del prototipo -->
+<link rel="manifest" id="manifestLink">
+<script>
+  const manifest = {
+    name: "Aula Viva Co-Creada",
+    short_name: "Aula Viva",
+    description: "Asistente de implementación pedagógica",
+    start_url: ".",
+    display: "standalone",
+    background_color: "#132419",
+    theme_color: "#132419",
+    icons: [
+      { src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%231f3d29'/%3E%3Ctext x='50' y='64' font-size='40' font-family='Georgia,serif' font-weight='700' fill='%238fbf3f' text-anchor='middle'%3EAV%3C/text%3E%3C/svg%3E", sizes: "any", type: "image/svg+xml" }
+    ]
+  };
+  const blob = new Blob([JSON.stringify(manifest)], {type: 'application/json'});
+  document.getElementById('manifestLink').href = URL.createObjectURL(blob);
+</script>
+<!-- Configuración: cambiar antes de desplegar a producción -->
+<script>
+  // En desarrollo local (docker-compose del backend) no hace falta tocar esto.
+  // En producción, apuntar al dominio real del backend, por ejemplo:
+  //   window.AULA_VIVA_API_BASE = 'https://api.aulaviva.upb.edu.co/api/v1';
+  //   window.AULA_VIVA_WS_BASE  = 'https://api.aulaviva.upb.edu.co';
+  window.AULA_VIVA_API_BASE = window.AULA_VIVA_API_BASE || 'http://localhost:3000/api/v1';
+  window.AULA_VIVA_WS_BASE = window.AULA_VIVA_WS_BASE || 'http://localhost:3000';
+</script>
+<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="api.js"></script>
+  <script src="realtime.js"></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -24,24 +24,33 @@ const AULA_VIVA_CONFIG = {
 // ------------------------------------------------------------
 // Almacenamiento de sesión
 // ------------------------------------------------------------
-// Los tokens se guardan en localStorage para que la sesión sobreviva al
-// cerrar y reabrir la PWA instalada en el teléfono (requisito de la
-// especificación: el docente cierra la clase desde el móvil, muchas veces
-// en sesiones cortas y espaciadas). Contrapartida de seguridad conocida:
-// esto es vulnerable a XSS si en el futuro se incrusta código de terceros
-// en esta misma página. Para producción a mayor escala, migrar a cookies
-// httpOnly emitidas por el backend (ya tiene cookie-parser instalado) es
-// el siguiente paso de endurecimiento — ver docs/DEPLOYMENT.md.
+// En localStorage solo se guardan el access token (15 min) y los datos del
+// usuario, para que la sesión sobreviva al cerrar y reabrir la PWA en el
+// teléfono. El refresh token (7 días) lo guarda el backend en una cookie
+// httpOnly (aulaviva_refresh, ruta /auth): ningún script de la página puede
+// leerlo, así que un XSS ya no puede robar una sesión larga. Por eso las
+// llamadas a /auth/* van con credentials: 'include'.
+// En desarrollo, abre el frontend en http://localhost:<puerto> (no en
+// 127.0.0.1): la cookie es SameSite=Lax y localhost:3000 debe ser el mismo
+// "sitio" que la página; si no, la sesión dura solo los 15 min del access token.
 const Sesion = {
   KEY: 'aulaviva_session',
 
   guardar(data) {
-    localStorage.setItem(this.KEY, JSON.stringify(data));
+    // El refresh token nunca se guarda aquí (versiones anteriores lo hacían).
+    const { refreshToken, ...resto } = data || {};
+    localStorage.setItem(this.KEY, JSON.stringify(resto));
   },
   obtener() {
     try {
       const raw = localStorage.getItem(this.KEY);
-      return raw ? JSON.parse(raw) : null;
+      const sesion = raw ? JSON.parse(raw) : null;
+      if (sesion && 'refreshToken' in sesion) {
+        // Sesión guardada por una versión anterior: se borra el token expuesto.
+        this.guardar(sesion);
+        delete sesion.refreshToken;
+      }
+      return sesion;
     } catch {
       return null;
     }
@@ -52,8 +61,10 @@ const Sesion = {
   get accessToken() {
     return this.obtener()?.accessToken ?? null;
   },
-  get refreshToken() {
-    return this.obtener()?.refreshToken ?? null;
+  // Hay sesión local (aunque el access token haya vencido): se puede intentar
+  // renovar con la cookie httpOnly.
+  get activa() {
+    return !!this.obtener()?.accessToken;
   },
   get usuario() {
     return this.obtener()?.usuario ?? null;
@@ -87,19 +98,18 @@ function mensajePorEstado(status) {
 let refrescandoPromise = null;
 
 async function refrescarToken() {
-  const refreshToken = Sesion.refreshToken;
-  if (!refreshToken) throw new ApiError('No hay sesión activa.', 401);
+  if (!Sesion.activa) throw new ApiError('No hay sesión activa.', 401);
 
   if (!refrescandoPromise) {
+    // Sin cuerpo: el refresh token viaja solo en la cookie httpOnly.
     refrescandoPromise = fetch(`${AULA_VIVA_CONFIG.apiBase}/auth/refresh`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken }),
+      credentials: 'include',
     })
       .then(async (res) => {
         if (!res.ok) throw new ApiError('Sesión expirada.', res.status);
         const data = await res.json();
-        Sesion.guardar(data);
+        Sesion.guardar({ ...Sesion.obtener(), ...data });
         return data;
       })
       .finally(() => {
@@ -127,6 +137,8 @@ async function apiFetch(path, { method = 'GET', body, auth = true, query } = {})
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
+        // /auth/* recibe o borra la cookie httpOnly del refresh token.
+        credentials: path.startsWith('/auth/') ? 'include' : 'same-origin',
       });
     } catch {
       // fetch solo lanza cuando no hay respuesta (sin internet, servidor apagado,
@@ -138,7 +150,7 @@ async function apiFetch(path, { method = 'GET', body, auth = true, query } = {})
   let res = await doRequest();
 
   // 401 con sesión activa -> intentar refrescar UNA vez y reintentar.
-  if (res.status === 401 && auth && Sesion.refreshToken) {
+  if (res.status === 401 && auth && Sesion.activa) {
     try {
       await refrescarToken();
       res = await doRequest();
@@ -435,7 +447,7 @@ const API = {
         }
       };
       let res = await pedir();
-      if (res.status === 401 && Sesion.refreshToken) {
+      if (res.status === 401 && Sesion.activa) {
         await refrescarToken();
         res = await pedir();
       }

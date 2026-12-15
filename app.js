@@ -71,6 +71,20 @@ const BARRA_MOVIL = {
 function el(html){ const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstChild; }
 function $(sel, root=document){ return root.querySelector(sel); }
 
+// Las rutas de archivo del backend (/uploads/...) son relativas a su dominio.
+function archivoUrl(url){
+  if(/^https?:\/\//i.test(url)) return url;
+  return API.config.wsBase.replace(/\/$/,'') + (url.startsWith('/') ? url : '/'+url);
+}
+
+// Actividad "actual" del estudiante: la que está en curso; si no, la próxima.
+function actividadActualDe(actividades){
+  const lista = actividades || [];
+  return lista.find(a=>a.estado==='EN_EJECUCION')
+    || lista.find(a=>['NO_INICIADA','PROGRAMADA'].includes(a.estado))
+    || null;
+}
+
 // Escapa texto que viene del servidor antes de meterlo en innerHTML: evita que
 // un nombre o una descripción con "<" rompa la pantalla (o inyecte código).
 const ESC_MAP = { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' };
@@ -175,10 +189,14 @@ function renderLogin(mensajeError){
     btn.textContent = 'Ingresando…';
     btn.disabled = true;
     try{
-      await API.auth.login(email, password);
-      const perfil = await API.auth.me();
-      const sesionActual = API.Sesion.obtener();
-      API.Sesion.guardar({ ...sesionActual, usuario: perfil });
+      const datos = await API.auth.login(email, password);
+      // El login ya devuelve {id, nombre, email, rol, grupoId}; solo se pide
+      // /auth/me si un backend antiguo no lo incluye.
+      let perfil = datos && datos.usuario;
+      if(!perfil || !perfil.nombre || !perfil.rol){
+        perfil = await API.auth.me();
+        API.Sesion.guardar({ ...API.Sesion.obtener(), usuario: perfil });
+      }
       state.usuario = perfil;
       state.role = ROLE_MAP[perfil.rol] || null;
       await bootstrapProyecto();
@@ -489,7 +507,10 @@ async function cargarDatosPantalla(screen){
         const [recomendacion, actividadesHoy, actividadesDocente, notifs] = await Promise.all([
           API.asistente.queHagoAhora().catch(()=>null),
           API.actividades.hoy().catch(()=>[]),
-          API.actividades.listar({ responsableId: state.usuario.id }).catch(()=>[]),
+          // Solo se necesitan los conteos: el reporte docente trae las filas sin
+          // relaciones (fase, grupo, indicadores…), mucho más liviano que
+          // GET /actividades?responsableId= con todo el detalle.
+          API.reportes.docente(state.usuario.id).then(r=>r.actividades || []).catch(()=>[]),
           API.notificaciones.listar(true).catch(()=>[]),
         ]);
         let tendencia = null;
@@ -498,7 +519,7 @@ async function cargarDatosPantalla(screen){
         state.cache.inicio = { recomendacion, actividadesHoy, actividadesDocente, notifs, tendencia };
       } else if(state.role==='estudiante'){
         const [actividades, bitacora, notifs] = await Promise.all([
-          API.actividades.listar({ grupoId: state.usuario.grupoId }).catch(()=>[]),
+          state.usuario.grupoId ? API.actividades.listar({ grupoId: state.usuario.grupoId }).catch(()=>[]) : [],
           API.bitacoras.miBitacora().catch(()=>null),
           API.notificaciones.listar(true).catch(()=>[]),
         ]);
@@ -613,7 +634,22 @@ async function cargarDatosPantalla(screen){
     }
 
     case 'bitacora': {
-      state.cache.bitacora = await API.bitacoras.miBitacora().catch(()=>null);
+      // La bitácora se vincula a la actividad actual del estudiante (misma regla
+      // que "Mi actividad"): con actividadId el backend actualiza la existente en
+      // lugar de crear un registro nuevo en cada guardado.
+      const [ultima, actividades] = await Promise.all([
+        API.bitacoras.miBitacora().catch(()=>null),
+        state.usuario.grupoId ? API.actividades.listar({ grupoId: state.usuario.grupoId }).catch(()=>[]) : [],
+      ]);
+      const actividad = actividadActualDe(actividades);
+      const esDeEstaActividad = !!(ultima && actividad && ultima.actividadId === actividad.id);
+      state.cache.bitacora = {
+        actividad,
+        // Si la última bitácora es de esta actividad se edita; si no, se empieza una nueva.
+        datos: esDeEstaActividad || !actividad ? (ultima || {}) : {},
+        anterior: !esDeEstaActividad && actividad ? ultima : null,
+        editando: esDeEstaActividad || (!actividad && !!ultima),
+      };
       break;
     }
 
@@ -942,6 +978,10 @@ function pasoConfirmacion(){
         Se actualizaron los indicadores, se registró la evidencia y el asistente revisó la sesión.
       </p>
 
+      ${(()=>{ const c = state.cache.cierreActividad; if(!c) return '';
+        return c.ok
+          ? `<div class="msg-ok" role="status" style="max-width:460px; margin:0 auto 16px; text-align:left;">✓ La actividad quedó marcada como <b>completada</b>.</div>`
+          : `<div class="msg-aviso" role="status" style="max-width:460px; margin:0 auto 16px; text-align:left;">El cierre se guardó, pero la actividad <b>sigue abierta</b>: ${esc(c.mensaje)}</div>`; })()}
       <div class="card" style="text-align:left; max-width:460px; margin:0 auto 20px;">
         <div class="card-title">Lo registrado hoy</div>
         <div class="ind-row"><div class="ind-top"><span class="ind-name">Participación</span><span class="ind-nums"><b>${esc(resumen.participacion)}</b>/5</span></div></div>
@@ -1233,11 +1273,12 @@ function screenEvidencias(){
     <div class="page-head"><h1>${state.screen==='mis-evidencias'?'Mis evidencias':'Evidencias'}</h1><p>${state.screen==='mis-evidencias' ? 'Lo que has entregado y en qué estado está.' : state.role==='directivo' ? 'Vista de solo lectura de las evidencias del proyecto.' : 'Evidencias registradas por actividad y grupo, con su estado de revisión.'}</p></div>
     <div class="card">
       <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla (desliza para ver más)"><table class="data-table">
-        <thead><tr><th>Tipo</th><th>Actividad</th><th>Grupo</th><th>Fecha</th><th>Estado</th></tr></thead>
+        <thead><tr><th>Tipo</th><th>Descripción</th><th>Actividad</th><th>Grupo</th><th>Fecha</th><th>Estado</th></tr></thead>
         <tbody>
           ${evidencias.map(e=>`
             <tr>
               <td>${etiqueta('tipoEvidencia', e.tipo)}</td>
+              <td class="td-descripcion">${e.descripcion ? esc(e.descripcion) : '<span class="stat-sub">Sin descripción</span>'}${e.archivoUrl ? ` <a href="${esc(archivoUrl(e.archivoUrl))}" target="_blank" rel="noopener">Ver archivo</a>` : ''}</td>
               <td>${esc(e.actividad?.nombre ?? '—')}</td>
               <td>${esc(e.grupo?.nombre ?? '—')}</td>
               <td>${formatDate(e.fecha)}</td>
@@ -1381,7 +1422,8 @@ function screenConfig(){
 // PANTALLA: BITÁCORA SMART
 // ============================================================
 function screenBitacoraSmart(){
-  const b = state.cache.bitacora || {};
+  const info = state.cache.bitacora || { datos:{} };
+  const b = info.datos || {};
   const fields = [
     ['objetivo','Mi objetivo', 'Ej: Hablar al menos una vez en cada clase.'],
     ['medicion','¿Cómo sabré que lo logré?', 'Ej: Lo anoto al final de cada clase.'],
@@ -1394,6 +1436,14 @@ function screenBitacoraSmart(){
   ];
   return `
     <div class="page-head"><h1>Mi bitácora SMART</h1><p>Escribe tu meta y cómo vas avanzando. Puedes completarla poco a poco: lo que guardes queda para la próxima vez.</p></div>
+    <div class="msg-aviso" role="note">
+      ${info.actividad
+        ? `Bitácora de la actividad <b>${esc(info.actividad.nombre)}</b>. ${info.editando
+            ? 'Estás <b>editando</b> la que ya guardaste: al guardar, lo que escribas <b>reemplaza</b> lo anterior.'
+            : 'Es una bitácora <b>nueva</b> para esta actividad.'}`
+        : 'No tienes una actividad en curso. Lo que guardes quedará como una bitácora general.'}
+    </div>
+    ${info.anterior && info.anterior.objetivo ? `<p class="field-hint" style="margin-bottom:14px;">Tu objetivo en la bitácora anterior fue: “${esc(info.anterior.objetivo)}”.</p>` : ''}
     <div class="card">
       <h2 class="card-title">Mi meta</h2>
       ${fields.slice(0,4).map(([key,label,ph])=>`
@@ -1595,9 +1645,7 @@ function screenEstudianteInicio(){
   const d = state.cache.inicio;
   if(!d) return emptyState('Aún no hay datos para mostrar.');
   // Misma regla que "Mi actividad": la que está en curso, si no la próxima.
-  const actividadActual = d.actividades.find(a=>a.estado==='EN_EJECUCION')
-    || d.actividades.find(a=>['NO_INICIADA','PROGRAMADA'].includes(a.estado))
-    || d.actividades[0];
+  const actividadActual = actividadActualDe(d.actividades) || d.actividades[0];
   const primerNombre = esc((state.usuario.nombre||'').split(' ')[0]);
   return `
     <div class="page-head"><h1>Hola${primerNombre ? ', '+primerNombre : ''} 👋</h1><p>Este es tu espacio en Aula Viva Co-Creada.</p></div>
@@ -1749,6 +1797,16 @@ function bindScreenEvents(){
       };
       const resultado = await API.cierresSesion.crear(dto);
       state.cache.ultimoCierre = resultado;
+      // Marca la actividad como COMPLETADA (antes quedaba EN_EJECUCION para
+      // siempre y la fase no avanzaba). El backend valida evidencia e
+      // instrumento: si responde 400 se muestra su motivo en la confirmación.
+      state.cache.cierreActividad = null;
+      try{
+        await API.actividades.cerrar(state.cache.actividadHoy.id);
+        state.cache.cierreActividad = { ok:true };
+      }catch(errCerrar){
+        state.cache.cierreActividad = { ok:false, mensaje: errCerrar.message || 'No se pudo marcar la actividad como completada.' };
+      }
       state.flowStep = 6;
       state._observaciones = ''; state._evidenciaDescripcion = '';
       renderScreen();
@@ -1785,12 +1843,15 @@ function bindScreenEvents(){
       const elx = document.getElementById('bit_'+k);
       if(elx) dto[k] = elx.value;
     });
+    const infoBit = state.cache.bitacora || {};
+    if(infoBit.actividad) dto.actividadId = infoBit.actividad.id;
     btnGuardarBitacora.disabled = true; btnGuardarBitacora.textContent = 'Guardando…';
     ocultarCaja('bitacoraError'); ocultarCaja('bitacoraOk');
     try{
       await API.bitacoras.guardar(dto);
-      state.cache.bitacora = { ...(state.cache.bitacora||{}), ...dto };
-      mostrarErrorEnCaja('bitacoraOk', `✓ Bitácora guardada a las ${horaActual()}.`);
+      const yaEditaba = !!infoBit.editando;
+      state.cache.bitacora = { ...infoBit, datos: { ...(infoBit.datos||{}), ...dto }, editando: !!infoBit.actividad || yaEditaba };
+      mostrarErrorEnCaja('bitacoraOk', `✓ Bitácora guardada (${horaActual()})`);
     }catch(err){
       mostrarErrorEnCaja('bitacoraError', err.message || 'No se pudo guardar la bitácora. Lo que escribiste sigue aquí; inténtalo de nuevo.');
     }
@@ -1806,7 +1867,7 @@ function bindScreenEvents(){
     try{
       await API.proyectos.actualizar(state.proyecto.id, { nombre, poblacionInicial });
       await bootstrapProyecto();
-      mostrarErrorEnCaja('configOk', `✓ Cambios guardados a las ${horaActual()}.`);
+      mostrarErrorEnCaja('configOk', `✓ Cambios guardados (${horaActual()})`);
     }catch(err){ mostrarErrorEnCaja('configError', err.message || 'No se pudo guardar la configuración.'); }
     btnGuardarConfig.disabled = false;
   };

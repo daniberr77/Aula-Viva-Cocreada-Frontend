@@ -664,3 +664,5 @@ table.data-table{width:100%; border-collapse:collapse; font-size:14px;}
   .btn-block-mobile{width:100%;}
   .stat-value{font-size:24px;}
 }
+
+.td-descripcion{max-width:280px; white-space:normal;}

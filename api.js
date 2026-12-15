@@ -79,6 +79,7 @@ function mensajePorEstado(status) {
   if (status === 401) return 'Tu sesión expiró. Vuelve a iniciar sesión.';
   if (status === 403) return 'Tu rol no tiene permiso para hacer esta acción.';
   if (status === 404) return 'No encontramos esa información. Puede que haya sido eliminada.';
+  if (status === 429) return 'Hiciste demasiados intentos seguidos. Espera un minuto y vuelve a intentarlo.';
   if (status >= 500) return 'El servidor tuvo un problema. Inténtalo de nuevo en unos minutos.';
   return `No se pudo completar la acción (código ${status}).`;
 }
@@ -151,7 +152,11 @@ async function apiFetch(path, { method = 'GET', body, auth = true, query } = {})
   const payload = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
 
   if (!res.ok) {
-    const mensaje = Array.isArray(payload?.message)
+    // 429 (límite de intentos): el mensaje del servidor viene en inglés
+    // ("ThrottlerException: Too Many Requests"), así que se usa el propio.
+    const mensaje = res.status === 429
+      ? mensajePorEstado(429)
+      : Array.isArray(payload?.message)
       ? payload.message.join(' · ')
       : payload?.message || mensajePorEstado(res.status);
     throw new ApiError(mensaje, res.status, payload);

@@ -171,7 +171,7 @@ input,select,textarea{font-family:inherit;}
   background:none; border:none; color:rgba(255,255,255,.82); font-size:14px;
 }
 .btn-logout:hover{background:rgba(255,255,255,.06); color:#fff;}
-.sidebar-close{display:none; margin-left:auto; background:transparent; color:#fff; border-color:rgba(255,255,255,.2);}
+.sidebar .sidebar-close{display:none; margin-left:auto; background:transparent; color:#fff; border-color:rgba(255,255,255,.2);}
 .demo-tag{
   display:inline-flex;
   align-items:center;
@@ -579,7 +579,7 @@ table.data-table{width:100%; border-collapse:collapse; font-size:14px;}
 @media (max-width: 900px){
   .sidebar{position:fixed; z-index:50; top:0; left:0; transform:translateX(-100%); transition:transform .2s; width:min(300px, 86vw);}
   .sidebar.open{transform:translateX(0); box-shadow:var(--shadow-2);}
-  .sidebar-close{display:flex;}
+  .sidebar .sidebar-close{display:flex;}
   #btnMenu{display:flex;}
   .grid-4{grid-template-columns:repeat(2,1fr);}
   .grid-3{grid-template-columns:repeat(2,1fr);}
@@ -666,3 +666,148 @@ table.data-table{width:100%; border-collapse:collapse; font-size:14px;}
 }
 
 .td-descripcion{max-width:280px; white-space:normal;}
+
+/* ============================================================
+   CICLO DE CO-CREACIÓN (rama ciclo-cocreacion)
+   ============================================================ */
+.h2{font-family:var(--font-display); font-size:20px; color:var(--moss-900); font-weight:600;}
+.reto{font-family:var(--font-display); font-size:18px; line-height:1.4; color:var(--moss-900); margin:6px 0 4px;}
+.reto-mini{font-size:13.5px; color:var(--ink-600); margin:6px 0; line-height:1.45;}
+.dato{font-size:14px; line-height:1.55; margin-bottom:6px;}
+.acciones{display:flex; gap:8px; flex-wrap:wrap; align-items:center;}
+.btn-sm{min-height:40px; padding:8px 14px; font-size:13.5px;}
+.txt-alerta{color:#b0402c;} .txt-ok{color:#24563a;} .txt-warn{color:#8a5f1e;}
+
+/* Las cinco fases */
+.ciclo{list-style:none; display:grid; grid-template-columns:repeat(5,1fr); gap:6px; margin:14px 0 10px;}
+.ciclo-paso{
+  width:100%; display:flex; flex-direction:column; align-items:center; gap:4px;
+  padding:10px 4px; border-radius:var(--r-md); border:1px solid var(--line); background:#fff;
+  font-size:13px; font-weight:600; color:var(--ink-600); font-family:inherit; min-height:64px;
+}
+button.ciclo-paso:hover{border-color:var(--moss-500);}
+.ciclo-num{width:26px; height:26px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:var(--paper-100); font-size:12.5px;}
+.ciclo-paso.hecha{background:rgba(143,191,63,.12); color:var(--moss-700);}
+.ciclo-paso.hecha .ciclo-num{background:var(--growth-500); color:var(--moss-900);}
+.ciclo-paso.actual{background:var(--moss-700); border-color:var(--moss-700); color:#fff;}
+.ciclo-paso.actual .ciclo-num{background:var(--growth-300); color:var(--moss-900);}
+.ciclo-paso.vista{outline:3px solid var(--amber-500); outline-offset:2px;}
+
+/* Semáforo */
+.dot-sem{display:inline-block; width:11px; height:11px; border-radius:50%; vertical-align:middle;}
+.sem-VERDE .dot-sem, .dot-sem.sem-VERDE{background:#5fa83a;}
+.sem-AMARILLO .dot-sem, .dot-sem.sem-AMARILLO{background:var(--amber-500);}
+.sem-ROJO .dot-sem, .dot-sem.sem-ROJO{background:var(--coral-500);}
+.semaforo-row{display:grid; grid-template-columns:repeat(3,1fr); gap:8px;}
+.semaforo-btn{min-height:52px; border-radius:var(--r-md); border:1px solid var(--line); background:#fff; font-weight:600; font-size:14px; display:flex; align-items:center; justify-content:center; gap:8px;}
+.semaforo-btn:hover{border-color:var(--moss-500);}
+.semaforo-btn .dot-sem{width:16px; height:16px;}
+
+/* Tarjeta de equipo */
+.equipo-card{border-left:5px solid var(--growth-500);}
+.equipo-card.estado-ATENCION{border-left-color:var(--amber-500);}
+.equipo-card.estado-EN_RIESGO{border-left-color:var(--coral-500);}
+.mini-datos{display:flex; flex-wrap:wrap; gap:6px 14px; font-size:13px; color:var(--ink-600); margin:8px 0;}
+.lista-alertas{list-style:none; display:flex; flex-direction:column; gap:4px; margin-top:6px;}
+.lista-alertas li{font-size:13px; padding:6px 10px; border-radius:var(--r-sm); background:rgba(217,164,65,.12); color:#6b4a14;}
+.lista-alertas li.alta{background:rgba(217,99,79,.12); color:#8a2c1c;}
+
+/* Subpaneles y formularios cortos */
+.subpanel{border:1px dashed var(--line); background:var(--paper-050); border-radius:var(--r-md); padding:14px; margin-top:12px;}
+.subpanel summary{cursor:pointer; font-weight:600; color:var(--moss-700); min-height:32px; display:flex; align-items:center;}
+.form-inline{display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;}
+.form-inline input[type=text], .form-inline select{flex:1; min-width:160px; min-height:40px; padding:8px 10px; border:1px solid var(--line); border-radius:var(--r-sm); font-size:14px;}
+.form-inline label:not(.sr-only){font-weight:600; font-size:14px;}
+.field input[type=number], .field input[type=file]{width:100%; padding:10px; border:1px solid var(--line); border-radius:var(--r-sm); background:#fff; font-size:15px;}
+.select-sm{min-height:38px; padding:6px 8px; border:1px solid var(--line); border-radius:var(--r-sm); background:#fff; font-size:13px;}
+.opciones-row, .nivel-row{display:flex; flex-wrap:wrap; gap:6px;}
+.opciones-row label, .nivel-row label{position:relative;}
+.opciones-row input, .nivel-row input{position:absolute; opacity:0; width:1px; height:1px;}
+.opciones-row span, .nivel-row span{
+  display:inline-flex; align-items:center; min-height:42px; padding:8px 14px; border-radius:999px;
+  border:1px solid var(--line); background:#fff; font-size:14px; font-weight:500; cursor:pointer;
+}
+.opciones-row input:checked + span, .nivel-row input:checked + span{border-color:var(--moss-500); background:rgba(143,191,63,.25); color:var(--moss-700); font-weight:700;}
+.opciones-row input:focus-visible + span, .nivel-row input:focus-visible + span{outline:3px solid var(--amber-500); outline-offset:2px;}
+.criterio{border:none; margin-bottom:12px;}
+.criterio legend{font-size:14px; font-weight:600; margin-bottom:6px;}
+.checks{display:grid; grid-template-columns:repeat(auto-fill, minmax(200px,1fr)); gap:4px 12px;}
+.check{display:flex; align-items:center; gap:8px; font-size:14px; min-height:36px;}
+.check input{width:18px; height:18px;}
+.fila-rol{display:grid; grid-template-columns:1fr 1fr; gap:10px; align-items:center;}
+.fila-rol label{margin:0;}
+.chips{display:flex; flex-wrap:wrap; gap:6px;}
+.chip{border:1px solid var(--line); background:#fff; border-radius:999px; padding:6px 12px; font-size:13px; min-height:36px; color:var(--ink-900);}
+.chip:hover{border-color:var(--moss-500);}
+.chip-estatico{background:rgba(143,191,63,.15); border-color:transparent; font-weight:600;}
+
+/* Tareas, entradas y muro */
+.tarea{display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); flex-wrap:wrap;}
+.tarea:last-of-type{border-bottom:none;}
+.tarea-main{flex:1; min-width:180px;}
+.tarea.vencida .tarea-fecha{color:#b0402c; font-weight:700;}
+.tarea.hecha .list-row-title{text-decoration:line-through; color:var(--ink-600);}
+.entrada{padding:10px 0; border-bottom:1px solid var(--line); font-size:14px; line-height:1.5;}
+.entrada:last-child{border-bottom:none;}
+.entrada p{margin-top:4px;}
+.retro{background:rgba(44,58,77,.06); border-radius:var(--r-sm); padding:8px 10px; font-size:14px; margin-top:6px;}
+.foto{max-width:100%; max-height:260px; border-radius:var(--r-sm); margin-top:8px; display:block;}
+audio{width:100%; margin-top:8px;}
+.muro{display:grid; grid-template-columns:repeat(auto-fill, minmax(220px,1fr)); gap:10px;}
+.aporte{background:#fffbe9; border:1px solid #efe3b5; border-radius:var(--r-md); padding:10px 12px; font-size:14px; line-height:1.45;}
+.aporte p{margin:4px 0;}
+.aporte.destacado{background:#eef6e2; border-color:var(--growth-500);}
+.relaciones{list-style:none; margin-top:8px; font-size:14px;}
+.relaciones li{padding:4px 0;}
+.flecha{color:var(--ink-600);}
+.criterios{margin:8px 0 0 18px; font-size:13.5px; line-height:1.6;}
+.carga{margin-top:8px; font-size:13px;}
+.destacada{border:2px solid var(--amber-500);}
+
+/* Qué me toca ahora */
+.por-hacer{list-style:none; display:flex; flex-direction:column; gap:8px;}
+.por-hacer li > span{display:block; padding:12px 14px; border-radius:var(--r-md); background:var(--paper-100); font-size:15px;}
+.btn-tarea{
+  width:100%; text-align:left; display:flex; justify-content:space-between; align-items:center; gap:10px;
+  padding:12px 14px; min-height:52px; border-radius:var(--r-md); border:1px solid var(--growth-500);
+  background:rgba(143,191,63,.12); font-size:15px; font-weight:600; color:var(--moss-900);
+}
+
+/* Radar en barras */
+.barras-radar{display:grid; grid-template-columns:minmax(110px, 40%) 1fr; gap:8px 12px; align-items:center; font-size:13px;}
+.barra{height:9px; background:var(--paper-100); border-radius:6px; overflow:hidden; margin:2px 0;}
+.barra i{display:block; height:100%; background:var(--clay-300);}
+.barra i.final{background:var(--moss-500);}
+.ley{display:inline-block; width:12px; height:8px; border-radius:3px; margin:0 4px 0 10px;}
+.ley.inicial{background:var(--clay-300);} .ley.final{background:var(--moss-500);}
+
+/* Resumen directivo */
+.fases-conteo{display:grid; grid-template-columns:repeat(5,1fr); gap:8px; text-align:center;}
+.fases-conteo div{background:var(--paper-100); border-radius:var(--r-md); padding:12px 4px; font-size:13px; font-weight:600; display:flex; flex-direction:column; gap:2px;}
+.fc-num{font-family:var(--font-display); font-size:26px; color:var(--moss-900);}
+
+/* Aviso flotante */
+.toast{
+  position:fixed; left:50%; transform:translateX(-50%); bottom:24px; z-index:100;
+  background:var(--moss-900); color:#fff; padding:12px 18px; border-radius:var(--r-md);
+  box-shadow:var(--shadow-2); font-size:14px; max-width:min(92vw, 460px);
+}
+.toast.error{background:#8a2c1c;}
+
+@media (max-width: 900px){
+  .toast{bottom:calc(76px + env(safe-area-inset-bottom));}
+}
+@media (max-width: 600px){
+  .ciclo{gap:4px;}
+  .ciclo-paso{font-size:0; padding:8px 2px; min-height:46px;}
+  .ciclo-paso .ciclo-num{font-size:12.5px;}
+  .ciclo-paso.actual, .ciclo-paso.vista{font-size:11px;}
+  .fases-conteo{grid-template-columns:repeat(3,1fr);}
+  .fila-rol{grid-template-columns:1fr;}
+  .reto{font-size:16.5px;}
+  .tabs{overflow-x:auto; scrollbar-width:none;}
+  .tab{white-space:nowrap;}
+  .acciones .btn{flex:1 1 auto;}
+}
+.selector-exp{max-width:420px;}
+.grid > *{min-width:0;}

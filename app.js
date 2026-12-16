@@ -1,145 +1,182 @@
 // ============================================================
-// AULA VIVA CO-CREADA — APP LOGIC (integrado con backend real)
+// AULA VIVA CO-CREADA — APLICACIÓN
 // ============================================================
-// Requiere que api.js y realtime.js se hayan cargado antes (ver index.html).
-// Ya NO usa datos de demostración: toda pantalla que muestra información
-// del proyecto la trae de la API en el momento de navegar a ella.
+// La gestión del aula gira en torno al CICLO DE CO-CREACIÓN:
+// cada experiencia de aula (un reto o pregunta detonante) se trabaja por
+// equipos y recorre Idear → Planificar → Seguir → Revisar → Consolidar.
+// Las fases de desarrollo del proyecto de investigación NO aparecen aquí.
+//
+// Requiere api.js y realtime.js (ver index.html). Sin build step.
+// Interacción: los botones llevan data-accion y los formularios
+// data-form; un único manejador delegado ejecuta ACCIONES / FORMS.
 // ============================================================
 
 const ROLE_MAP = { ADMINISTRADOR: 'coordinador', DOCENTE: 'docente', ESTUDIANTE: 'estudiante', DIRECTIVO: 'directivo' };
+const FASES = ['IDEAR', 'PLANIFICAR', 'SEGUIR', 'REVISAR', 'CONSOLIDAR'];
+const NOMBRE_FASE = { IDEAR: 'Idear', PLANIFICAR: 'Planificar', SEGUIR: 'Seguir', REVISAR: 'Revisar', CONSOLIDAR: 'Consolidar' };
 
 const state = {
   screen: 'inicio',
-  usuario: null,      // perfil real (GET /auth/me): {id, nombre, email, rol, grupoId}
-  role: null,          // versión interna en minúscula (ver ROLE_MAP), usada por NAV/ICONS
-  proyecto: null,      // proyecto activo (primer resultado de /proyectos, o el EN_IMPLEMENTACION)
-  cache: {},           // datos ya cargados por pantalla, para no repetir peticiones en cada render
+  params: {},
+  usuario: null,
+  role: null,
+  marco: null,          // GET /ciclo/marco
+  expEstudiante: null,  // experiencia en curso del estudiante
+  cache: {},
   loading: false,
   loadError: null,
   sidebarOpen: false,
-  checklist: { recursos: false, espacio: false, roles: false, meta: false },
-  flowStep: 0, // 0=no iniciado, 1=prep,2=inicio,3=impl,4=evidencia,5=cierre,6=hecho
-  cierre: { participacion: null, colaboracion: null, autonomia: null, metaSmart: null, dificultad: null, ajuste: '', evidenciaTexto: '' },
-  _indTab: 'INSTITUCIONAL',
-  _crear: { docente: false, estudiante: false },
+  notifNoLeidas: 0,
+  ui: { tabExp: 'equipos', faseVista: null, alcanceBitacora: 'GRUPAL' },
   _passwordGenerada: null,
 };
 
 const ICONS = {
-  inicio:'⌂', proyecto:'◇', fases:'◷', actividades:'▤', docentes:'◈', estudiantes:'◉',
-  grupos:'▦', indicadores:'▲', evaluacion:'✓', evidencias:'▣', riesgos:'⚠', mejora:'↻',
-  reportes:'▧', validacion:'✦', config:'⚙', hoy:'☼', bitacora:'✎', asistente:'✺', retro:'✉'
+  inicio: '⌂', experiencias: '◇', grupos: '▦', banco: '✦', equipo: '◉', bitacora: '✎',
+  evaluaciones: '✓', informes: '▧', docentes: '◈', estudiantes: '◉', notif: '✉',
 };
 
 const NAV = {
   coordinador: [
-    ['inicio','Inicio','inicio'], ['fases','Fases','fases'],
-    ['actividades','Actividades','actividades'], ['docentes','Docentes','docentes'], ['estudiantes','Estudiantes','estudiantes'],
-    ['grupos','Grupos','grupos'], ['indicadores','Indicadores','indicadores'], ['evaluacion','Evaluación','evaluacion'],
-    ['evidencias','Evidencias','evidencias'], ['riesgos','Riesgos','riesgos'], ['mejora','Acciones de mejora','mejora'],
-    ['reportes','Reportes','reportes'], ['validacion','Validación de expertos','validacion'], ['config','Configuración','config']
+    ['inicio', 'Resumen', 'inicio'], ['experiencias', 'Experiencias de aula', 'experiencias'],
+    ['§', 'Institución'],
+    ['grupos', 'Grupos', 'grupos'], ['docentes', 'Docentes', 'docentes'], ['estudiantes', 'Estudiantes', 'estudiantes'],
+    ['banco', 'Banco de instrumentos', 'banco'], ['informes', 'Informes', 'informes'],
   ],
-  // Docente: 11 opciones agrupadas en dos bloques para que lo diario quede arriba
-  // (antes era una lista plana donde "Hoy" competía con 10 opciones más).
   docente: [
-    ['§','Mi día'],
-    ['inicio','Inicio','inicio'], ['hoy','Mi clase de hoy','hoy'], ['grupos','Mis grupos','grupos'],
-    ['evidencias','Evidencias','evidencias'], ['bitacora','Bitácoras de estudiantes','bitacora-docente'],
-    ['§','Seguimiento del proyecto'],
-    ['fases','Fases','fases'], ['actividades','Mis actividades','actividades'], ['indicadores','Indicadores','indicadores'],
-    ['evaluacion','Evaluación','evaluacion'], ['mejora','Acciones de mejora','mejora'], ['reportes','Reportes','reportes']
+    ['inicio', 'Mi aula', 'inicio'], ['experiencias', 'Experiencias de aula', 'experiencias'],
+    ['grupos', 'Mis grupos', 'grupos'], ['banco', 'Banco de instrumentos', 'banco'],
   ],
   estudiante: [
-    ['inicio','Inicio','inicio'], ['actividades','Mi actividad','mi-actividad'],
-    ['bitacora','Mi bitácora','bitacora'], ['evidencias','Mis evidencias','mis-evidencias'], ['retro','Comentarios recibidos','retro']
+    ['inicio', 'Mi reto', 'inicio'], ['equipo', 'Mi equipo', 'equipo'], ['bitacora', 'Bitácora', 'bitacora'],
+    ['evaluaciones', 'Evaluaciones', 'evaluaciones'], ['notif', 'Retroalimentación', 'notificaciones'],
   ],
   directivo: [
-    ['inicio','Resumen general','inicio'], ['fases','Avance por fases','fases'], ['indicadores','Indicadores','indicadores'],
-    ['evidencias','Evidencias','evidencias-agregadas'], ['riesgos','Alertas y riesgos','riesgos'],
-    ['mejora','Acciones de mejora','mejora'], ['reportes','Descargar informes','reportes']
-  ]
+    ['inicio', 'Resumen', 'inicio'], ['informes', 'Informes', 'informes'], ['banco', 'Banco de instrumentos', 'banco'],
+  ],
 };
 
-// Barra inferior en el celular: las 4 pantallas más usadas por rol + "Más" (abre el menú completo).
 const BARRA_MOVIL = {
-  coordinador: [['inicio','Inicio','inicio'], ['actividades','Actividades','actividades'], ['indicadores','Indicadores','indicadores'], ['evidencias','Evidencias','evidencias']],
-  docente: [['inicio','Inicio','inicio'], ['hoy','Hoy','hoy'], ['evidencias','Evidencias','evidencias'], ['grupos','Grupos','grupos']],
-  estudiante: [['inicio','Inicio','inicio'], ['actividades','Actividad','mi-actividad'], ['bitacora','Bitácora','bitacora'], ['evidencias','Evidencias','mis-evidencias']],
-  directivo: [['inicio','Resumen','inicio'], ['fases','Fases','fases'], ['indicadores','Indicadores','indicadores'], ['riesgos','Alertas','riesgos']],
+  coordinador: [['inicio', 'Resumen', 'inicio'], ['experiencias', 'Experiencias', 'experiencias'], ['grupos', 'Grupos', 'grupos']],
+  docente: [['inicio', 'Mi aula', 'inicio'], ['experiencias', 'Experiencias', 'experiencias'], ['notif', 'Avisos', 'notificaciones']],
+  estudiante: [['inicio', 'Mi reto', 'inicio'], ['equipo', 'Equipo', 'equipo'], ['bitacora', 'Bitácora', 'bitacora'], ['evaluaciones', 'Evaluar', 'evaluaciones']],
+  directivo: [['inicio', 'Resumen', 'inicio'], ['informes', 'Informes', 'informes']],
 };
 
-function el(html){ const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstChild; }
-function $(sel, root=document){ return root.querySelector(sel); }
-
-// Las rutas de archivo del backend (/uploads/...) son relativas a su dominio.
-function archivoUrl(url){
-  if(/^https?:\/\//i.test(url)) return url;
-  return API.config.wsBase.replace(/\/$/,'') + (url.startsWith('/') ? url : '/'+url);
+// ============================================================
+// UTILIDADES
+// ============================================================
+function el(html) { const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstChild; }
+function $(sel, root = document) { return root.querySelector(sel); }
+const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+function esc(v) { return v === null || v === undefined ? '' : String(v).replace(/[&<>"']/g, (c) => ESC_MAP[c]); }
+function archivoUrl(url) {
+  if (!url) return '';
+  if (/^https?:\/\//i.test(url)) return url;
+  return API.config.wsBase.replace(/\/$/, '') + (url.startsWith('/') ? url : '/' + url);
 }
-
-// Actividad "actual" del estudiante: la que está en curso; si no, la próxima.
-function actividadActualDe(actividades){
-  const lista = actividades || [];
-  return lista.find(a=>a.estado==='EN_EJECUCION')
-    || lista.find(a=>['NO_INICIADA','PROGRAMADA'].includes(a.estado))
-    || null;
+function fecha(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return isNaN(d) ? '—' : d.toLocaleDateString('es-CO', { day: 'numeric', month: 'short' });
 }
+function fechaLarga(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return isNaN(d) ? '—' : d.toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+function hace(iso) {
+  if (!iso) return '';
+  const dias = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+  if (dias <= 0) return 'hoy';
+  if (dias === 1) return 'ayer';
+  return `hace ${dias} días`;
+}
+function isoDia(d) { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 10); }
+function lineas(txt) { return String(txt || '').split('\n').map((s) => s.trim()).filter(Boolean); }
+function nota(n) { return n === null || n === undefined ? '—' : Number(n).toFixed(1).replace('.', ','); }
 
-// Escapa texto que viene del servidor antes de meterlo en innerHTML: evita que
-// un nombre o una descripción con "<" rompa la pantalla (o inyecte código).
-const ESC_MAP = { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' };
-function esc(valor){ return valor === null || valor === undefined ? '' : String(valor).replace(/[&<>"']/g, c=>ESC_MAP[c]); }
-
-// ------------------------------------------------------------
-// Etiquetas en español para los valores técnicos del backend.
-// La API sigue enviando y recibiendo los mismos códigos; solo cambia lo que se muestra.
-// ------------------------------------------------------------
-const ETIQUETAS = {
-  estadoActividad: { NO_INICIADA:'No iniciada', PROGRAMADA:'Programada', EN_EJECUCION:'En curso', COMPLETADA:'Completada', REQUIERE_AJUSTE:'Requiere ajuste', CANCELADA:'Cancelada' },
-  estadoEvidencia: { PENDIENTE:'Pendiente', REGISTRADA:'Registrada', EN_REVISION:'En revisión', VALIDADA:'Aprobada', REQUIERE_CORRECCION:'Debe corregirse' },
-  tipoEvidencia: { FOTOGRAFIA:'Fotografía', DOCUMENTO:'Documento', VIDEO:'Video', PRODUCTO:'Producto', ENCUESTA:'Encuesta', RUBRICA:'Rúbrica', BITACORA:'Bitácora', REGISTRO_ASISTENCIA:'Registro de asistencia', OBSERVACION:'Observación' },
-  estadoAccion: { PROPUESTA:'Propuesta', APROBADA:'Aprobada', EN_EJECUCION:'En curso', COMPLETADA:'Completada', VERIFICADA:'Verificada' },
-  nivelRiesgo: { BAJO:'Bajo', MEDIO:'Medio', ALTO:'Alto', CRITICO:'Crítico' },
-  probImpacto: { BAJA:'baja', MEDIA:'media', ALTA:'alta' },
-  fuente: { REGISTRO_DOCENTE:'Registro del docente', BITACORA_SMART:'Bitácora SMART', ENCUESTA:'Encuesta', RUBRICA:'Rúbrica', LISTA_CHEQUEO:'Lista de chequeo', PRODUCTO_ESTUDIANTIL:'Producto de estudiantes', GRUPO_FOCAL:'Grupo focal', OBSERVACION:'Observación', REGISTRO_INSTITUCIONAL:'Registro institucional' },
-  metaSmart: { SI:'Sí', PARCIALMENTE:'Parcialmente', NO:'No' },
+const ETQ = {
+  estadoExp: { BORRADOR: 'En preparación', PREPARADA: 'Lista para iniciar', EN_CURSO: 'En curso', CERRADA: 'Cerrada' },
+  estadoPlan: { BORRADOR: 'Plan en construcción', PROPUESTO: 'Plan enviado', APROBADO: 'Plan aprobado', REQUIERE_AJUSTES: 'Plan con ajustes' },
+  estadoEquipo: { AL_DIA: 'Al día', ATENCION: 'Atención', EN_RIESGO: 'En riesgo' },
+  estadoTarea: { PENDIENTE: 'Pendiente', EN_CURSO: 'En curso', HECHA: 'Hecha', BLOQUEADA: 'Bloqueada' },
+  prioridad: { ALTA: 'Alta', MEDIA: 'Media', BAJA: 'Baja' },
+  tipoAporte: { SABER_PREVIO: 'Lo que sé', HIPOTESIS: 'Hipótesis', IDEA: 'Idea', PREGUNTA: 'Pregunta' },
+  tipoAcuerdo: { TRABAJO: 'De trabajo', CONVIVENCIA: 'De convivencia' },
+  tipoEvidencia: { HALLAZGO: 'Hallazgo', AVANCE: 'Avance', PRODUCTO_FINAL: 'Producto final' },
+  estadoEvidencia: { REGISTRADA: 'Sin revisar', REVISADA: 'Revisada', REQUIERE_AJUSTE: 'Requiere ajuste' },
+  semaforo: { VERDE: 'Bien', AMARILLO: 'Más o menos', ROJO: 'Mal' },
+  nivel: { BAJO: 'Bajo', BASICO: 'Básico', ALTO: 'Alto', SUPERIOR: 'Superior' },
+  tipoValoracion: { AUTOEVALUACION: 'Autoevaluación', COEVALUACION: 'Coevaluación', DOCENTE: 'Valoración docente' },
 };
-function etiqueta(grupo, valor){ return esc((ETIQUETAS[grupo] && ETIQUETAS[grupo][valor]) || valor || '—'); }
+function etq(grupo, v) { return esc((ETQ[grupo] && ETQ[grupo][v]) || v || '—'); }
+function badge(texto, tipo = 'neutral') { return `<span class="badge badge-${tipo}"><span class="badge-dot-icon"></span>${texto}</span>`; }
+const BADGE_EXP = { BORRADOR: 'neutral', PREPARADA: 'info', EN_CURSO: 'ok', CERRADA: 'neutral' };
+const BADGE_PLAN = { BORRADOR: 'neutral', PROPUESTO: 'info', APROBADO: 'ok', REQUIERE_AJUSTES: 'warn' };
+const BADGE_EQUIPO = { AL_DIA: 'ok', ATENCION: 'warn', EN_RIESGO: 'danger' };
+const BADGE_PRIO = { ALTA: 'danger', MEDIA: 'warn', BAJA: 'neutral' };
+const BADGE_EVID = { REGISTRADA: 'info', REVISADA: 'ok', REQUIERE_AJUSTE: 'warn' };
+function dotSem(color) { return color ? `<span class="dot-sem sem-${color}" title="${etq('semaforo', color)}"></span>` : ''; }
 
-function formatDate(iso){
-  if(!iso) return '—';
-  const d = typeof iso === 'string' ? new Date(iso) : iso;
-  if(isNaN(d)) return '—';
-  return d.toLocaleDateString('es-CO', {day:'2-digit', month:'long', year:'numeric'});
+function emptyState(mensaje, ayuda = '', accion = null) {
+  return `<div class="card empty-state">
+    <div class="empty-icon" aria-hidden="true">○</div>
+    <p class="empty-title">${mensaje}</p>
+    ${ayuda ? `<p class="empty-help">${ayuda}</p>` : ''}
+    ${accion ? `<button type="button" class="btn btn-secondary" data-accion="ir" data-pantalla="${accion[1]}">${accion[0]}</button>` : ''}
+  </div>`;
 }
-// "PM" = pendiente de medición (sección 36): se muestra en palabras para que se entienda sin manual.
-const PM_TAG = '<span class="pm-tag" title="PM: pendiente de medición. Todavía no hay un dato registrado.">Pendiente</span>';
-function pm(valor, sufijo=''){
-  // Nunca se sustituye un dato faltante por 0 (sección 36 de la especificación).
-  return (valor === null || valor === undefined) ? PM_TAG : `${valor}${sufijo}`;
+
+function infoFase(fase) { return state.marco?.fases.find((f) => f.clave === fase) || { nombre: NOMBRE_FASE[fase] || fase }; }
+
+/** Las cinco fases del ciclo. Con `clicable`, cada fase abre su panel. */
+function cicloHtml(exp, { clicable = false, vista = null } = {}) {
+  const i = exp.estado === 'CERRADA' ? FASES.length : FASES.indexOf(exp.faseActual);
+  return `<ol class="ciclo" aria-label="Ciclo de co-creación">
+    ${FASES.map((f, n) => {
+      const clase = n < i ? 'hecha' : n === i ? 'actual' : '';
+      const etiqueta = `<span class="ciclo-num">${n + 1}</span>${NOMBRE_FASE[f]}`;
+      const sr = n === i ? '<span class="sr-only"> (fase actual)</span>' : n < i ? '<span class="sr-only"> (recorrida)</span>' : '';
+      return `<li>${clicable
+        ? `<button type="button" class="ciclo-paso ${clase} ${vista === f ? 'vista' : ''}" data-accion="ver-fase" data-fase="${f}" aria-pressed="${vista === f}">${etiqueta}${sr}</button>`
+        : `<div class="ciclo-paso ${clase}">${etiqueta}${sr}</div>`}</li>`;
+    }).join('')}
+  </ol>${exp.iteracion > 1 ? `<p class="field-hint">Iteración ${exp.iteracion} del ciclo.</p>` : ''}`;
 }
-function fmtVal(valor, unidad){
-  // Igual que pm(), pero inserta un espacio antes de la unidad salvo que
-  // sea un símbolo pegado como "%" (ej. "3.6 escala 1-5" vs "76%").
-  if(valor === null || valor === undefined) return PM_TAG;
-  if(!unidad) return String(valor);
-  unidad = esc(unidad);
-  const sep = unidad.trim().startsWith('%') ? '' : ' ';
-  return `${valor}${sep}${unidad}`;
+
+function toast(msg, tipo = 'ok') {
+  let t = document.getElementById('toast');
+  if (!t) { t = el('<div id="toast" class="toast" role="status" aria-live="polite"></div>'); document.body.appendChild(t); }
+  t.textContent = msg;
+  t.className = `toast ${tipo === 'error' ? 'error' : ''}`;
+  t.hidden = false;
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => { t.hidden = true; }, tipo === 'error' ? 6000 : 3000);
+}
+
+function nivelesRadios(nombre, seleccionado) {
+  return `<div class="nivel-row">${['BAJO', 'BASICO', 'ALTO', 'SUPERIOR'].map((n) => `
+    <label><input type="radio" name="${esc(nombre)}" value="${n}" ${seleccionado === n ? 'checked' : ''} required><span>${ETQ.nivel[n]}</span></label>`).join('')}</div>`;
+}
+
+function opcionesRadio(nombre, opciones, seleccionado, requerido = true) {
+  return `<div class="opciones-row">${opciones.map(([v, t]) => `
+    <label><input type="radio" name="${esc(nombre)}" value="${esc(v)}" ${seleccionado === v ? 'checked' : ''} ${requerido ? 'required' : ''}><span>${t}</span></label>`).join('')}</div>`;
 }
 
 // ============================================================
-// SESIÓN / LOGIN REAL
+// SESIÓN
 // ============================================================
-function renderLogin(mensajeError){
+function renderLogin(mensajeError) {
   const root = document.getElementById('root');
   root.innerHTML = '';
-  const wrap = el(`
+  root.appendChild(el(`
     <main class="login-wrap">
       <form class="login-card" id="loginForm" novalidate>
         <div class="login-brand">
           <div class="brand-mark" aria-hidden="true">AV</div>
-          <div><h1 class="login-title">Aula Viva</h1><span>Co-Creada · Asistente de implementación</span></div>
+          <div><h1 class="login-title">Aula Viva</h1><span>Co-creada · Idear, planificar, seguir, revisar, consolidar</span></div>
         </div>
         <p class="login-intro">Ingresa con el correo y la contraseña que te entregó la institución.</p>
         <div class="field">
@@ -153,119 +190,80 @@ function renderLogin(mensajeError){
             <button type="button" class="btn-ver-password" id="btnVerPassword" aria-pressed="false" aria-controls="loginPassword">Mostrar</button>
           </div>
         </div>
-        <div id="loginError" class="msg-error" role="alert" ${mensajeError?'':'hidden'}>${esc(mensajeError||'')}</div>
+        <div id="loginError" class="msg-error" role="alert" ${mensajeError ? '' : 'hidden'}>${esc(mensajeError || '')}</div>
         <button type="submit" class="btn btn-primary btn-block btn-lg" id="btnEntrar">Entrar</button>
-        <p class="login-ayuda">¿Olvidaste tu contraseña o no tienes cuenta? Pídela a la coordinación del proyecto. Después de entrar puedes cambiarla en <b>Mi perfil</b>.</p>
+        <p class="login-ayuda">¿Olvidaste tu contraseña o no tienes cuenta? Pídela a la coordinación. Después de entrar puedes cambiarla en <b>Mi perfil</b>.</p>
       </form>
-    </main>
-  `);
-  root.appendChild(wrap);
-
-  const btn = $('#btnEntrar');
-  const emailEl = $('#loginEmail');
-  const passEl = $('#loginPassword');
-  const errorEl = $('#loginError');
-  const mostrarError = (msg, campo)=>{
-    errorEl.textContent = msg; errorEl.hidden = false;
-    if(campo){ campo.setAttribute('aria-invalid','true'); campo.focus(); }
-  };
-  [emailEl, passEl].forEach(i=> i.addEventListener('input', ()=> i.removeAttribute('aria-invalid')));
-
-  $('#btnVerPassword').onclick = (e)=>{
+    </main>`));
+  const btn = $('#btnEntrar'), emailEl = $('#loginEmail'), passEl = $('#loginPassword'), errorEl = $('#loginError');
+  const mostrarError = (msg, campo) => { errorEl.textContent = msg; errorEl.hidden = false; if (campo) { campo.setAttribute('aria-invalid', 'true'); campo.focus(); } };
+  [emailEl, passEl].forEach((i) => i.addEventListener('input', () => i.removeAttribute('aria-invalid')));
+  $('#btnVerPassword').onclick = (e) => {
     const visible = passEl.type === 'text';
     passEl.type = visible ? 'password' : 'text';
     e.currentTarget.textContent = visible ? 'Mostrar' : 'Ocultar';
     e.currentTarget.setAttribute('aria-pressed', String(!visible));
   };
-
-  // Un <form> real: Enter funciona en ambos campos y el gestor de contraseñas lo reconoce.
-  $('#loginForm').addEventListener('submit', async (ev)=>{
+  $('#loginForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const email = emailEl.value.trim();
-    const password = passEl.value;
-    if(!email){ mostrarError('Escribe tu correo institucional.', emailEl); return; }
-    if(!password){ mostrarError('Escribe tu contraseña.', passEl); return; }
-    errorEl.hidden = true;
-    btn.textContent = 'Ingresando…';
-    btn.disabled = true;
-    try{
+    const email = emailEl.value.trim(), password = passEl.value;
+    if (!email) { mostrarError('Escribe tu correo institucional.', emailEl); return; }
+    if (!password) { mostrarError('Escribe tu contraseña.', passEl); return; }
+    errorEl.hidden = true; btn.textContent = 'Ingresando…'; btn.disabled = true;
+    try {
       const datos = await API.auth.login(email, password);
-      // El login ya devuelve {id, nombre, email, rol, grupoId}; solo se pide
-      // /auth/me si un backend antiguo no lo incluye.
       let perfil = datos && datos.usuario;
-      if(!perfil || !perfil.nombre || !perfil.rol){
+      if (!perfil || !perfil.nombre || !perfil.rol) {
         perfil = await API.auth.me();
         API.Sesion.guardar({ ...API.Sesion.obtener(), usuario: perfil });
       }
-      state.usuario = perfil;
-      state.role = ROLE_MAP[perfil.rol] || null;
-      await bootstrapProyecto();
-      Realtime.conectar(onNuevaNotificacion);
-      goto('inicio');
-    }catch(err){
-      // Ya no se redibuja el formulario: el correo escrito se conserva.
-      const msg = err && err.status === 401
-        ? 'El correo o la contraseña no coinciden. Revísalos e inténtalo de nuevo.'
-        : (err.message || 'No se pudo iniciar sesión.');
+      await iniciarSesion(perfil);
+    } catch (err) {
+      const msg = err && err.status === 401 ? 'El correo o la contraseña no coinciden. Revísalos e inténtalo de nuevo.' : (err.message || 'No se pudo iniciar sesión.');
       passEl.value = '';
       mostrarError(msg, err && err.status === 401 ? passEl : null);
-      btn.textContent = 'Entrar';
-      btn.disabled = false;
+      btn.textContent = 'Entrar'; btn.disabled = false;
     }
   });
-  if(!mensajeError) emailEl.focus();
+  if (!mensajeError) emailEl.focus();
 }
 
-async function bootstrapProyecto(){
-  // La campana mostraba el punto rojo solo si llegaba una notificación por
-  // WebSocket; ahora el conteo se pide al entrar (en paralelo, sin demorar).
+async function iniciarSesion(perfil) {
+  state.usuario = perfil;
+  state.role = ROLE_MAP[perfil.rol] || null;
   onNuevaNotificacion();
-  try{
-    const proyectos = await API.proyectos.listar();
-    state.proyecto = proyectos.find(p=>p.estado==='EN_IMPLEMENTACION') || proyectos[0] || null;
-  }catch{
-    state.proyecto = null;
-  }
+  state.marco = await API.marco().catch(() => null);
+  Realtime.conectar(onNuevaNotificacion);
+  await goto('inicio');
 }
 
-function actualizarCampana(){
+function actualizarCampana() {
   const btn = document.getElementById('btnCampana');
-  if(!btn) return;
+  if (!btn) return;
   const n = state.notifNoLeidas || 0;
   const dot = btn.querySelector('.badge-dot');
   dot.hidden = n <= 0;
   dot.textContent = n > 9 ? '9+' : String(n);
   btn.setAttribute('aria-label', n > 0 ? `Notificaciones: ${n} sin leer` : 'Notificaciones: ninguna sin leer');
-  btn.title = btn.getAttribute('aria-label');
 }
 
-function onNuevaNotificacion(){
-  // Refresca el contador de la campana sin recargar toda la pantalla.
-  API.notificaciones.contarNoLeidas().then(r=>{
-    state.notifNoLeidas = r.total;
-    actualizarCampana();
-  }).catch(()=>{});
+function onNuevaNotificacion() {
+  API.notificaciones.contarNoLeidas().then((r) => { state.notifNoLeidas = r.total; actualizarCampana(); }).catch(() => {});
 }
 
-async function cerrarSesion(){
-  try{ await API.auth.logout(); }catch{}
+async function cerrarSesion() {
+  try { await API.auth.logout(); } catch { /* sin conexión: igual se limpia */ }
   Realtime.desconectar();
-  Object.assign(state, { screen:'inicio', usuario:null, role:null, proyecto:null, cache:{}, flowStep:0, notifNoLeidas:0 });
+  Object.assign(state, { screen: 'inicio', params: {}, usuario: null, role: null, cache: {}, notifNoLeidas: 0, expEstudiante: null });
   renderLogin();
 }
 window.cerrarSesion = cerrarSesion;
 
 // ============================================================
-// SHELL
+// ARMAZÓN (se construye una vez por sesión)
 // ============================================================
-// El armazón (menú lateral, barra superior, barra inferior móvil) se construye
-// UNA sola vez por sesión. Al navegar solo se actualizan el elemento activo,
-// los títulos y el contenido (antes se reconstruía todo dos veces por clic).
-function construirShell(){
+function construirShell() {
   const root = document.getElementById('root');
-  const nav = NAV[state.role] || [];
-  const barra = BARRA_MOVIL[state.role] || [];
-
   root.innerHTML = '';
   const shell = el(`
     <div id="app">
@@ -277,9 +275,7 @@ function construirShell(){
           <button type="button" class="icon-btn sidebar-close" id="btnCerrarMenu" aria-label="Cerrar menú">✕</button>
         </div>
         <nav class="nav" id="navList"></nav>
-        <div class="sidebar-foot">
-          <button type="button" class="btn-logout" id="btnLogout">↪ Cerrar sesión</button>
-        </div>
+        <div class="sidebar-foot"><button type="button" class="btn-logout" id="btnLogout">↪ Cerrar sesión</button></div>
       </aside>
       <div id="sidebarOverlay" hidden></div>
       <div class="main">
@@ -287,7 +283,7 @@ function construirShell(){
           <button type="button" class="icon-btn" id="btnMenu" aria-label="Abrir menú" aria-controls="sidebar" aria-expanded="false">☰</button>
           <div class="topbar-titles">
             <div class="topbar-title" id="topTitle">Inicio</div>
-            <div class="topbar-crumb" id="topCrumb">Aula Viva Co-Creada</div>
+            <div class="topbar-crumb" id="topCrumb">Aula Viva Co-creada</div>
           </div>
           <div class="topbar-right">
             <button type="button" class="icon-btn" id="btnCampana" aria-label="Notificaciones"><span aria-hidden="true">🔔</span><span class="badge-dot" aria-hidden="true" hidden></span></button>
@@ -300,1693 +296,1397 @@ function construirShell(){
         <main class="content" id="content" tabindex="-1"><div class="content-inner" id="contentInner" aria-live="polite"></div></main>
         <nav class="bottom-nav" id="bottomNav" aria-label="Accesos rápidos"></nav>
       </div>
-    </div>
-  `);
+    </div>`);
   root.appendChild(shell);
 
   const navList = $('#navList');
-  nav.forEach((item)=>{
-    if(item[0]==='§'){ navList.appendChild(el(`<div class="nav-section">${esc(item[1])}</div>`)); return; }
-    const [icon,label,screenId] = item;
-    const btn = el(`<button type="button" class="nav-item" data-screen="${screenId}"><span class="nav-icon" aria-hidden="true">${ICONS[icon]||'•'}</span>${esc(label)}</button>`);
-    navList.appendChild(btn);
+  (NAV[state.role] || []).forEach((item) => {
+    if (item[0] === '§') { navList.appendChild(el(`<div class="nav-section">${esc(item[1])}</div>`)); return; }
+    const [icon, label, screenId] = item;
+    navList.appendChild(el(`<button type="button" class="nav-item" data-screen="${screenId}"><span class="nav-icon" aria-hidden="true">${ICONS[icon] || '•'}</span>${esc(label)}</button>`));
   });
-
   const bottom = $('#bottomNav');
-  barra.forEach(([icon,label,screenId])=>{
-    bottom.appendChild(el(`<button type="button" class="bottom-item" data-screen="${screenId}"><span class="bottom-icon" aria-hidden="true">${ICONS[icon]||'•'}</span><span>${esc(label)}</span></button>`));
+  (BARRA_MOVIL[state.role] || []).forEach(([icon, label, screenId]) => {
+    bottom.appendChild(el(`<button type="button" class="bottom-item" data-screen="${screenId}"><span class="bottom-icon" aria-hidden="true">${ICONS[icon] || '•'}</span><span>${esc(label)}</span></button>`));
   });
-  bottom.appendChild(el(`<button type="button" class="bottom-item" id="btnMas" aria-controls="sidebar"><span class="bottom-icon" aria-hidden="true">☰</span><span>Más</span></button>`));
+  bottom.appendChild(el('<button type="button" class="bottom-item" id="btnMas" aria-controls="sidebar"><span class="bottom-icon" aria-hidden="true">☰</span><span>Más</span></button>'));
 
-  // Un único listener por contenedor (delegación) en lugar de uno por botón.
-  const onNav = (e)=>{ const b = e.target.closest('[data-screen]'); if(b) goto(b.dataset.screen); };
+  const onNav = (e) => { const b = e.target.closest('[data-screen]'); if (b) goto(b.dataset.screen); };
   navList.addEventListener('click', onNav);
   bottom.addEventListener('click', onNav);
-
-  $('#btnMenu').onclick = ()=> abrirMenu(true);
-  $('#btnMas').onclick = ()=> abrirMenu(true);
-  $('#btnCerrarMenu').onclick = ()=> abrirMenu(false);
-  $('#sidebarOverlay').onclick = ()=> abrirMenu(false);
-  document.addEventListener('keydown', (e)=>{ if(e.key==='Escape' && state.sidebarOpen) abrirMenu(false); });
-
+  $('#btnMenu').onclick = () => abrirMenu(true);
+  $('#btnMas').onclick = () => abrirMenu(true);
+  $('#btnCerrarMenu').onclick = () => abrirMenu(false);
+  $('#sidebarOverlay').onclick = () => abrirMenu(false);
   $('#btnLogout').onclick = cerrarSesion;
-  $('#btnCampana').onclick = ()=> goto('notificaciones');
-  $('#userChip').onclick = ()=> goto('perfil');
+  $('#btnCampana').onclick = () => goto('notificaciones');
+  $('#userChip').onclick = () => goto('perfil');
 
-  if(state.usuario){
-    $('#userName').textContent = state.usuario.nombre || state.usuario.email;
-    $('#userAvatar').textContent = (state.usuario.nombre||state.usuario.email||'??').split(' ').map(p=>p[0]).slice(0,2).join('').toUpperCase();
-  }
+  const contenido = $('#contentInner');
+  contenido.addEventListener('click', onClickContenido);
+  contenido.addEventListener('submit', onSubmitContenido);
+  contenido.addEventListener('change', onChangeContenido);
+
+  $('#userName').textContent = state.usuario.nombre || state.usuario.email;
+  $('#userAvatar').textContent = (state.usuario.nombre || '??').split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase();
   shell.dataset.role = state.role || '';
 }
 
-function abrirMenu(abrir){
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.sidebarOpen) abrirMenu(false); });
+
+function abrirMenu(abrir) {
   state.sidebarOpen = abrir;
   const sidebar = document.getElementById('sidebar');
-  if(!sidebar) return;
+  if (!sidebar) return;
   sidebar.classList.toggle('open', abrir);
   document.getElementById('sidebarOverlay').hidden = !abrir;
   document.getElementById('btnMenu').setAttribute('aria-expanded', String(abrir));
-  if(abrir){ const activo = sidebar.querySelector('.nav-item.active') || sidebar.querySelector('.nav-item'); if(activo) activo.focus(); }
+  if (abrir) { const activo = sidebar.querySelector('.nav-item.active') || sidebar.querySelector('.nav-item'); if (activo) activo.focus(); }
 }
 
-function renderApp(){
+function renderApp() {
   const app = document.getElementById('app');
-  if(!app || app.dataset.role !== (state.role || '')) construirShell();
-
-  document.querySelectorAll('[data-screen]').forEach(b=>{
-    const activo = b.dataset.screen === state.screen;
+  if (!app || app.dataset.role !== (state.role || '')) construirShell();
+  const raiz = { experiencia: 'experiencias', 'nueva-experiencia': 'experiencias', equipo: state.role === 'estudiante' ? 'equipo' : 'experiencias', ficha: 'experiencias' }[state.screen] || state.screen;
+  document.querySelectorAll('[data-screen]').forEach((b) => {
+    const activo = b.dataset.screen === raiz;
     b.classList.toggle('active', activo);
-    if(activo) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current');
+    if (activo) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   actualizarCampana();
-
-  const titles = screenTitle(state.screen);
-  $('#topTitle').textContent = titles.title;
-  $('#topCrumb').textContent = titles.crumb;
-  document.title = `${titles.title} · Aula Viva Co-Creada`;
-
+  const t = titulo(state.screen);
+  $('#topTitle').textContent = t[0];
+  $('#topCrumb').textContent = t[1];
+  document.title = `${t[0]} · Aula Viva Co-creada`;
   renderScreen();
 }
 
-function screenTitle(screen){
+function titulo(screen) {
   const map = {
-    inicio: {title: state.role==='docente' ? 'Mi implementación' : state.role==='directivo' ? 'Resumen general' : 'Inicio', crumb:'Panel principal'},
-    hoy: {title:'Mi clase de hoy', crumb:'Paso a paso de la sesión'},
-    fases: {title:'Las siete fases', crumb:'Línea de tiempo de implementación'},
-    actividades: {title: state.role==='docente' ? 'Mis actividades' : 'Actividades', crumb:'Gestión de actividades'},
-    'mi-actividad': {title:'Mi actividad', crumb:'Lo que trabaja tu equipo'},
-    docentes: {title:'Docentes', crumb:'Gestión de personal docente'},
-    estudiantes: {title:'Estudiantes', crumb:'Gestión de estudiantes'},
-    grupos: {title: state.role==='docente' ? 'Mis grupos' : 'Grupos', crumb:'Grupos del proyecto'},
-    indicadores: {title:'Indicadores', crumb:'Sistema de indicadores'},
-    evaluacion: {title:'Evaluación', crumb:'Institucional · Docente · Estudiantil'},
-    evidencias: {title:'Evidencias', crumb:'Registro de evidencias'},
-    'evidencias-agregadas': {title:'Evidencias', crumb:'Vista directiva · Solo lectura'},
-    'mis-evidencias': {title:'Mis evidencias', crumb:'Lo que has entregado'},
-    riesgos: {title: state.role==='directivo' ? 'Alertas y riesgos' : 'Gestión de riesgos', crumb:'Riesgos del proyecto'},
-    mejora: {title:'Acciones de mejora', crumb:'Ciclo de mejoramiento continuo'},
-    reportes: {title: state.role==='directivo' ? 'Descargar informes' : 'Reportes', crumb:'Archivos para Excel (CSV)'},
-    validacion: {title:'Validación de expertos', crumb:'Etapa previa del proyecto'},
-    config: {title:'Configuración', crumb:'Parámetros del proyecto'},
-    bitacora: {title:'Mi bitácora SMART', crumb:'Tus metas y aprendizajes'},
-    'bitacora-docente': {title:'Bitácoras de estudiantes', crumb:'Quién ha actualizado su bitácora'},
-    retro: {title:'Comentarios recibidos', crumb:'Sobre tus evidencias'},
-    notificaciones: {title:'Notificaciones', crumb:'Alertas del asistente'},
-    perfil: {title:'Mi perfil', crumb:'Cuenta y contraseña'},
+    inicio: state.role === 'docente' ? ['Mi aula', 'Experiencias en curso y estado de los equipos'] : state.role === 'estudiante' ? ['Mi reto', 'Lo que te toca ahora'] : ['Resumen', 'Experiencias de aula por fase del ciclo'],
+    experiencias: ['Experiencias de aula', 'Retos que recorren el ciclo de co-creación'],
+    'nueva-experiencia': [state.params.id ? 'Editar experiencia' : 'Preparar experiencia', 'Reto, objetivos, productos, criterios y recursos'],
+    experiencia: ['Experiencia de aula', 'Idear · Planificar · Seguir · Revisar · Consolidar'],
+    equipo: [state.role === 'estudiante' ? 'Mi equipo' : 'Equipo', 'Roles, acuerdos, plan, evidencias y bitácora'],
+    ficha: ['Ficha del estudiante', 'Seguimiento individual'],
+    bitacora: ['Bitácora', 'Metacognición: qué hicimos, qué aprendí y cómo'],
+    evaluaciones: ['Evaluaciones', 'Autoevaluación, coevaluación y radar'],
+    banco: ['Banco de instrumentos', 'Rúbricas por fase y radar de co-creación'],
+    grupos: [state.role === 'docente' ? 'Mis grupos' : 'Grupos', 'Grupos y docentes'],
+    docentes: ['Docentes', 'Cuentas de docentes'],
+    estudiantes: ['Estudiantes', 'Cuentas de estudiantes'],
+    informes: ['Informes', 'Descargas para Excel (CSV)'],
+    notificaciones: [state.role === 'estudiante' ? 'Retroalimentación y avisos' : 'Notificaciones', 'Alertas y mensajes'],
+    perfil: ['Mi perfil', 'Cuenta y contraseña'],
   };
-  return map[screen] || {title:'Aula Viva', crumb:''};
+  return map[screen] || ['Aula Viva', ''];
 }
 
 // ============================================================
-// ENRUTADOR CON CARGA ASÍNCRONA
+// NAVEGACIÓN
 // ============================================================
 let navSeq = 0;
-async function goto(screen){
+async function goto(screen, params) {
   const miNav = ++navSeq;
-  const cambioDePantalla = screen !== state.screen;
+  const cambio = screen !== state.screen || JSON.stringify(params || {}) !== JSON.stringify(state.params);
+  if (screen === 'experiencia' && params?.id !== state.params.id) state.ui.faseVista = null;
   state.screen = screen;
+  state.params = params || {};
   state.loadError = null;
-  if(state.sidebarOpen) abrirMenu(false);
-
-  // Reinicia el flujo de ejecución de actividad al salir de "hoy".
-  if(screen !== 'hoy'){ state.flowStep = 0; }
-
+  if (state.sidebarOpen) abrirMenu(false);
   state.loading = true;
   renderApp();
   const content = document.getElementById('content');
-  if(content && cambioDePantalla) content.scrollTop = 0;
-  try{
-    await cargarDatosPantalla(screen);
-  }catch(err){
-    if(miNav !== navSeq) return;
-    if(err && err.status === 401){ cerrarSesion(); return; }
-    state.loadError = (err && err.message) || 'No se pudo cargar la información. Verifica tu conexión con el servidor.';
+  if (content && cambio) content.scrollTop = 0;
+  try {
+    await cargarDatos(screen);
+  } catch (err) {
+    if (miNav !== navSeq) return;
+    if (err && err.status === 401) { cerrarSesion(); return; }
+    state.loadError = (err && err.message) || 'No se pudo cargar la información.';
   }
-  // Si el usuario ya navegó a otra pantalla mientras esta cargaba, se descarta
-  // la respuesta vieja para que no "salte" a una pantalla que ya dejó.
-  if(miNav !== navSeq) return;
+  if (miNav !== navSeq) return;
   state.loading = false;
   renderScreen();
-  // Lleva el foco al contenido para lectores de pantalla y teclado.
-  if(content && cambioDePantalla && document.activeElement && document.activeElement.closest && document.activeElement.closest('#navList, #bottomNav')){
-    content.focus({ preventScroll:true });
-  }
+  if (content && cambio && document.activeElement?.closest?.('#navList, #bottomNav')) content.focus({ preventScroll: true });
 }
 window.goto = goto;
 
-async function recargarPantallaActual(){
-  await goto(state.screen);
+/** Vuelve a cargar la pantalla actual sin perder la posición del scroll. */
+async function refrescar() {
+  const content = document.getElementById('content');
+  const y = content ? content.scrollTop : 0;
+  try { await cargarDatos(state.screen); } catch (err) { state.loadError = err.message; }
+  renderScreen();
+  if (content) content.scrollTop = y;
+  onNuevaNotificacion();
 }
-window.recargarPantallaActual = recargarPantallaActual;
 
-function renderScreen(){
+function renderScreen() {
   const c = $('#contentInner');
-
-  if(state.loading){
-    c.setAttribute('aria-busy','true');
-    c.innerHTML = `<div class="loading-box" role="status"><span class="spinner" aria-hidden="true"></span>Cargando tu información…</div>`;
+  if (!c) return;
+  if (state.loading) {
+    c.setAttribute('aria-busy', 'true');
+    c.innerHTML = '<div class="loading-box" role="status"><span class="spinner" aria-hidden="true"></span>Cargando…</div>';
     return;
   }
   c.removeAttribute('aria-busy');
-  if(state.loadError){
-    c.innerHTML = `
-      <div class="card card-error" role="alert">
-        <div class="card-title">No se pudo cargar esta pantalla</div>
-        <p style="font-size:14px; margin-bottom:14px;">${esc(state.loadError)}</p>
-        <button type="button" class="btn btn-secondary" onclick="recargarPantallaActual()">↻ Intentar de nuevo</button>
-      </div>`;
+  if (state.loadError) {
+    c.innerHTML = `<div class="card card-error" role="alert"><div class="card-title">No se pudo cargar esta pantalla</div>
+      <p style="font-size:14px; margin-bottom:14px;">${esc(state.loadError)}</p>
+      <button type="button" class="btn btn-secondary" data-accion="reintentar">↻ Intentar de nuevo</button></div>`;
     return;
   }
-  let html = '';
-  switch(state.screen){
-    case 'inicio':
-      if(state.role==='docente') html = screenDocenteInicio();
-      else if(state.role==='estudiante') html = screenEstudianteInicio();
-      else if(state.role==='directivo') html = screenDashboardEjecutivo();
-      else html = screenDashboardInstitucional();
-      break;
-    case 'hoy': html = screenHoyEnAulaViva(); break;
-    case 'fases': html = screenFases(); break;
-    case 'actividades': html = screenActividades(); break;
-    case 'mi-actividad': html = screenMiActividad(); break;
-    case 'docentes': html = screenDocentes(); break;
-    case 'estudiantes': html = screenEstudiantes(); break;
-    case 'grupos': html = screenGrupos(); break;
-    case 'indicadores': html = screenIndicadores(); break;
-    case 'evaluacion': html = screenEvaluacion(); break;
-    case 'evidencias': case 'evidencias-agregadas': case 'mis-evidencias': html = screenEvidencias(); break;
-    case 'riesgos': html = screenRiesgos(); break;
-    case 'mejora': html = screenAccionesMejora(); break;
-    case 'reportes': html = screenReportes(); break;
-    case 'validacion': html = screenValidacionExpertos(); break;
-    case 'config': html = screenConfig(); break;
-    case 'bitacora': html = screenBitacoraSmart(); break;
-    case 'bitacora-docente': html = screenBitacoraDocenteVista(); break;
-    case 'retro': html = screenRetroalimentacion(); break;
-    case 'notificaciones': html = screenNotificaciones(); break;
-    case 'perfil': html = screenPerfil(); break;
-    default: html = `<p>Pantalla no encontrada.</p>`;
-  }
-  c.innerHTML = html;
-  bindScreenEvents();
+  const pantallas = {
+    inicio: () => (state.role === 'docente' ? pMiAula() : state.role === 'estudiante' ? pMiReto() : pResumen()),
+    experiencias: pExperiencias,
+    'nueva-experiencia': pFormExperiencia,
+    experiencia: pExperiencia,
+    equipo: pEquipo,
+    ficha: pFicha,
+    bitacora: pBitacora,
+    evaluaciones: pEvaluaciones,
+    banco: pBanco,
+    grupos: pGrupos,
+    docentes: () => pUsuarios('DOCENTE'),
+    estudiantes: () => pUsuarios('ESTUDIANTE'),
+    informes: pInformes,
+    notificaciones: pNotificaciones,
+    perfil: pPerfil,
+  };
+  c.innerHTML = (pantallas[state.screen] || (() => '<p>Pantalla no encontrada.</p>'))();
 }
 
 // ============================================================
-// CARGA DE DATOS POR PANTALLA
+// CARGA DE DATOS
 // ============================================================
-// Se ejecuta UNA vez al navegar a la pantalla (goto). Los renders
-// posteriores disparados por interacciones locales (checklist, escalas,
-// tabs) leen de state.cache sin volver a pedir datos al servidor.
-async function cargarDatosPantalla(screen){
-  const proyectoId = state.proyecto?.id;
+async function expDelEstudiante() {
+  const lista = await API.experiencias.listar();
+  const enCurso = lista.filter((e) => e.estado === 'EN_CURSO');
+  const elegida = enCurso.find((e) => e.id === state.expEstudiante?.id) || enCurso[0] || null;
+  state.expEstudiante = elegida;
+  state.expsEstudiante = enCurso;
+  return elegida;
+}
 
-  switch(screen){
+/** Si el estudiante tiene más de una experiencia en curso, le deja elegir en cuál trabajar. */
+function selectorExp() {
+  const lista = state.expsEstudiante || [];
+  if (lista.length < 2) return '';
+  return `<div class="field selector-exp"><label for="selExp">Experiencia</label>
+    <select id="selExp" data-cambio="exp-estudiante">${lista.map((x) => `<option value="${x.id}" ${x.id === state.expEstudiante?.id ? 'selected' : ''}>${esc(x.titulo)}</option>`).join('')}</select></div>`;
+}
+
+async function cargarDatos(screen) {
+  const p = state.params;
+  const C = state.cache;
+  switch (screen) {
     case 'inicio': {
-      if(state.role==='docente'){
-        const [recomendacion, actividadesHoy, actividadesDocente, notifs] = await Promise.all([
-          API.asistente.queHagoAhora().catch(()=>null),
-          API.actividades.hoy().catch(()=>[]),
-          // Solo se necesitan los conteos: el reporte docente trae las filas sin
-          // relaciones (fase, grupo, indicadores…), mucho más liviano que
-          // GET /actividades?responsableId= con todo el detalle.
-          API.reportes.docente(state.usuario.id).then(r=>r.actividades || []).catch(()=>[]),
-          API.notificaciones.listar(true).catch(()=>[]),
-        ]);
-        let tendencia = null;
-        const indicadorRef = actividadesHoy[0]?.indicadores?.[0]?.indicador;
-        if(indicadorRef){ tendencia = await API.asistente.queEstaPasando(indicadorRef.id).catch(()=>null); }
-        state.cache.inicio = { recomendacion, actividadesHoy, actividadesDocente, notifs, tendencia };
-      } else if(state.role==='estudiante'){
-        const [actividades, bitacora, notifs] = await Promise.all([
-          state.usuario.grupoId ? API.actividades.listar({ grupoId: state.usuario.grupoId }).catch(()=>[]) : [],
-          API.bitacoras.miBitacora().catch(()=>null),
-          API.notificaciones.listar(true).catch(()=>[]),
-        ]);
-        state.cache.inicio = { actividades, bitacora, notifs };
-      } else if(proyectoId){
-        const [panel, indInst, indDoc, indEst, riesgos, notifs] = await Promise.all([
-          API.proyectos.panelImplementacion(proyectoId).catch(()=>null),
-          API.indicadores.listar({ nivel:'INSTITUCIONAL' }).catch(()=>[]),
-          API.indicadores.listar({ nivel:'DOCENTE' }).catch(()=>[]),
-          API.indicadores.listar({ nivel:'ESTUDIANTIL' }).catch(()=>[]),
-          API.riesgos.listar(proyectoId).catch(()=>[]),
-          API.notificaciones.listar(true).catch(()=>[]),
-        ]);
-        state.cache.inicio = { panel, indInst, indDoc, indEst, riesgos, notifs };
+      if (state.role === 'docente') C.inicio = await API.seguimiento.miAula();
+      else if (state.role === 'estudiante') {
+        C.inicio = await API.seguimiento.miReto();
+        if (C.inicio.length && !C.inicio.some((r) => r.experiencia.id === state.expEstudiante?.id)) state.expEstudiante = { id: C.inicio[0].experiencia.id };
+        C.aportes = {};
+        for (const r of C.inicio) {
+          if (r.experiencia.faseActual === 'IDEAR') C.aportes[r.experiencia.id] = await API.experiencias.aportes(r.experiencia.id);
+        }
+      } else C.inicio = await API.seguimiento.resumen();
+      break;
+    }
+    case 'experiencias':
+      C.experiencias = await API.experiencias.listar();
+      break;
+    case 'nueva-experiencia': {
+      const esAdmin = state.role === 'coordinador';
+      const [grupos, docentes, exp] = await Promise.all([
+        esAdmin ? API.grupos.listar() : API.grupos.misGrupos(),
+        esAdmin ? API.usuarios.listar({ rol: 'DOCENTE', limit: 100 }).then((r) => r.items || r) : [],
+        p.id ? API.experiencias.obtener(p.id) : null,
+      ]);
+      C.formExp = { grupos, docentes, exp };
+      break;
+    }
+    case 'experiencia': {
+      const exp = await API.experiencias.obtener(p.id);
+      const faseVista = state.ui.faseVista || exp.faseActual || 'IDEAR';
+      state.ui.faseVista = faseVista;
+      const gestiona = state.role === 'docente' || state.role === 'coordinador';
+      const iniciada = exp.estado === 'EN_CURSO' || exp.estado === 'CERRADA';
+      const [tablero, aportes, evaluacion, resumen, emociones] = await Promise.all([
+        exp.estado === 'EN_CURSO' ? API.experiencias.tablero(exp.id) : null,
+        iniciada ? API.experiencias.aportes(exp.id) : [],
+        iniciada ? API.experiencias.evaluacion(exp.id, faseVista) : null,
+        iniciada && (faseVista === 'CONSOLIDAR' || exp.estado === 'CERRADA') ? API.experiencias.resumenCierre(exp.id) : null,
+        gestiona && exp.estado === 'EN_CURSO' ? API.experiencias.emociones(exp.id) : [],
+      ]);
+      C.experiencia = { exp, tablero, aportes, evaluacion, resumen, emociones };
+      break;
+    }
+    case 'equipo': {
+      let equipo;
+      if (state.role === 'estudiante') {
+        const exp = await expDelEstudiante();
+        if (!exp) { C.equipo = null; break; }
+        equipo = await API.experiencias.miEquipo(exp.id).catch((e) => { if (e.status === 404) return null; throw e; });
       } else {
-        state.cache.inicio = null;
+        equipo = await API.equipos.obtener(p.id);
+      }
+      const diagnostico = equipo && equipo.estadoPlan !== 'APROBADO' ? await API.equipos.diagnostico(equipo.id) : null;
+      C.equipo = equipo ? { equipo, diagnostico } : null;
+      break;
+    }
+    case 'ficha': {
+      const gestiona = state.role === 'docente' || state.role === 'coordinador';
+      const [ficha, exp, rubricas] = await Promise.all([
+        API.experiencias.ficha(p.exp, p.est),
+        API.experiencias.obtener(p.exp),
+        gestiona ? API.rubricas.listar(p.exp) : [],
+      ]);
+      C.ficha = { ...ficha, exp, rubricas };
+      break;
+    }
+    case 'bitacora': {
+      const exp = await expDelEstudiante();
+      const [entradas, notifs] = exp ? await Promise.all([API.bitacoras.listar({ experienciaId: exp.id }), API.notificaciones.listar(true)]) : [[], []];
+      const pausa = notifs.find((n) => n.entidadTipo === 'Pausa' && n.entidadId === exp?.id) || null;
+      C.bitacora = { exp, entradas, pausa };
+      break;
+    }
+    case 'evaluaciones': {
+      const exp = await expDelEstudiante();
+      C.evaluaciones = exp
+        ? { exp, pendientes: await API.experiencias.pendientes(exp.id), ficha: await API.experiencias.ficha(exp.id, state.usuario.id) }
+        : { exp: null };
+      break;
+    }
+    case 'banco':
+      C.banco = await API.rubricas.listar();
+      break;
+    case 'grupos': {
+      if (state.role === 'coordinador') {
+        const [grupos, docentes] = await Promise.all([API.grupos.listar(), API.usuarios.listar({ rol: 'DOCENTE', limit: 100 })]);
+        C.grupos = { grupos, docentes: docentes.items || docentes };
+      } else {
+        C.grupos = { grupos: await API.grupos.misGrupos(), docentes: [] };
       }
       break;
     }
-
-    case 'hoy': {
-      const actividades = await API.actividades.hoy();
-      state.cache.actividadHoy = actividades[0] || null;
-      break;
-    }
-
-    case 'fases': {
-      state.cache.fases = proyectoId ? await API.fases.listar(proyectoId) : [];
-      break;
-    }
-
-    case 'actividades': {
-      const filtro = state.role==='docente' ? { responsableId: state.usuario.id } : {};
-      state.cache.actividades = await API.actividades.listar(filtro);
-      break;
-    }
-
-    case 'mi-actividad': {
-      const actividades = await API.actividades.listar({ grupoId: state.usuario.grupoId });
-      const enEjecucion = actividades.find(a=>a.estado==='EN_EJECUCION');
-      const proxima = actividades.find(a=>['NO_INICIADA','PROGRAMADA'].includes(a.estado));
-      state.cache.miActividad = enEjecucion || proxima || actividades[0] || null;
-      break;
-    }
-
-    case 'docentes': {
-      state.cache.docentes = await API.usuarios.listar({ rol:'DOCENTE', limit:100 });
-      break;
-    }
-
+    case 'docentes':
     case 'estudiantes': {
-      const [estudiantes, grupos] = await Promise.all([
-        API.usuarios.listar({ rol:'ESTUDIANTE', limit:200 }),
-        proyectoId ? API.grupos.listar(proyectoId) : [],
-      ]);
-      state.cache.estudiantes = { total: estudiantes.total, grupos };
+      const rol = screen === 'docentes' ? 'DOCENTE' : 'ESTUDIANTE';
+      const [usuarios, grupos] = await Promise.all([API.usuarios.listar({ rol, limit: 100 }), API.grupos.listar()]);
+      C.usuarios = { items: usuarios.items || usuarios, grupos };
       break;
     }
-
-    case 'grupos': {
-      state.cache.grupos = state.role==='docente'
-        ? await API.grupos.misGrupos()
-        : (proyectoId ? await API.grupos.listar(proyectoId) : []);
+    case 'informes':
+      C.informes = await API.seguimiento.resumen();
       break;
-    }
-
-    case 'indicadores': {
-      state.cache.indicadores = await API.indicadores.listar({ nivel: state._indTab });
+    case 'notificaciones':
+      C.notificaciones = await API.notificaciones.listar();
       break;
-    }
-
-    case 'evaluacion': {
-      state.cache.evaluacion = await API.indicadores.evaluacion();
-      break;
-    }
-
-    case 'evidencias': case 'evidencias-agregadas': {
-      state.cache.evidencias = await API.evidencias.listar({});
-      break;
-    }
-
-    case 'mis-evidencias': {
-      const todas = await API.evidencias.listar({ grupoId: state.usuario.grupoId });
-      state.cache.evidencias = todas.filter(e => e.responsable?.id === state.usuario.id);
-      break;
-    }
-
-    case 'riesgos': {
-      state.cache.riesgos = proyectoId ? await API.riesgos.listar(proyectoId) : [];
-      break;
-    }
-
-    case 'mejora': {
-      const filtro = state.role==='docente' ? { responsableId: state.usuario.id } : {};
-      state.cache.acciones = await API.accionesMejora.listar(filtro);
-      break;
-    }
-
-    case 'reportes': {
-      // No requiere datos previos: los enlaces de descarga se arman al vuelo.
-      break;
-    }
-
-    case 'validacion': {
-      state.cache.validacion = proyectoId ? await API.validacionExpertos.ultima(proyectoId) : null;
-      break;
-    }
-
-    case 'config': {
-      state.cache.config = state.proyecto;
-      break;
-    }
-
-    case 'bitacora': {
-      // La bitácora se vincula a la actividad actual del estudiante (misma regla
-      // que "Mi actividad"): con actividadId el backend actualiza la existente en
-      // lugar de crear un registro nuevo en cada guardado.
-      const [ultima, actividades] = await Promise.all([
-        API.bitacoras.miBitacora().catch(()=>null),
-        state.usuario.grupoId ? API.actividades.listar({ grupoId: state.usuario.grupoId }).catch(()=>[]) : [],
-      ]);
-      const actividad = actividadActualDe(actividades);
-      const esDeEstaActividad = !!(ultima && actividad && ultima.actividadId === actividad.id);
-      state.cache.bitacora = {
-        actividad,
-        // Si la última bitácora es de esta actividad se edita; si no, se empieza una nueva.
-        datos: esDeEstaActividad || !actividad ? (ultima || {}) : {},
-        anterior: !esDeEstaActividad && actividad ? ultima : null,
-        editando: esDeEstaActividad || (!actividad && !!ultima),
-      };
-      break;
-    }
-
-    case 'bitacora-docente': {
-      // Antes solo se cargaba el primer grupo: un docente con 8A y 8B nunca veía 8B.
-      const grupos = await API.grupos.misGrupos();
-      const resumenes = await Promise.all(grupos.map(g=>API.bitacoras.resumenGrupo(g.id)));
-      state.cache.bitacoraDocente = grupos.length ? grupos.map((grupo,i)=>({ grupo, resumen: resumenes[i] || [] })) : null;
-      break;
-    }
-
-    case 'retro': {
-      const evidencias = await API.evidencias.listar({ grupoId: state.usuario.grupoId });
-      const propias = evidencias
-        .filter(e => e.responsable?.id === state.usuario.id && e.estado !== 'PENDIENTE')
-        .sort((a,b)=> new Date(b.fecha) - new Date(a.fecha));
-      state.cache.retro = propias[0] || null;
-      break;
-    }
-
-    case 'notificaciones': {
-      state.cache.notificaciones = await API.notificaciones.listar();
-      break;
-    }
-
     default:
       break;
   }
 }
 
 // ============================================================
-// PANTALLA: INICIO DEL DOCENTE ("Mi implementación")
+// DOCENTE · MI AULA
 // ============================================================
-function screenDocenteInicio(){
-  const d = state.cache.inicio;
-  if(!d) return emptyState('Aún no hay datos para mostrar.');
-
-  const completadas = d.actividadesDocente.filter(a=>a.estado==='COMPLETADA').length;
-  const total = d.actividadesDocente.length;
-  const faseActual = d.actividadesHoy[0]?.fase;
-
-  return `
-    <div class="page-head">
-      <h1>Mi implementación</h1>
-      <p>Hola, ${esc(state.usuario.nombre)}. Este es el estado actual de tu implementación en Aula Viva Co-Creada.</p>
+function tarjetaEquipo(e, expId) {
+  return `<div class="card equipo-card estado-${e.estado}">
+    <div class="page-head-row" style="margin-bottom:6px;">
+      <div><b>${esc(e.nombre)}</b><div class="list-row-sub">${e.integrantes.map((i) => esc(i.nombre.split(' ')[0])).join(', ')}</div></div>
+      ${badge(etq('estadoEquipo', e.estado), BADGE_EQUIPO[e.estado])}
     </div>
-
-    <div class="grid grid-4 section-gap">
-      <div class="stat-card">
-        <div class="stat-label">Fase actual</div>
-        <div class="stat-value" style="font-size:18px;">${faseActual ? 'Fase '+faseActual.numero : '—'}</div>
-        <div class="stat-sub">${faseActual ? faseActual.nombre : 'Sin actividad activa hoy'}</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">Actividades</div>
-        <div class="stat-value">${completadas}/${total}</div>
-        <div class="stat-sub">completadas / asignadas</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">Actividades hoy</div>
-        <div class="stat-value">${d.actividadesHoy.length}</div>
-        <div class="stat-sub">programadas para hoy</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">Notificaciones</div>
-        <div class="stat-value">${d.notifs.length}</div>
-        <div class="stat-sub">sin leer</div>
-      </div>
+    <div class="mini-datos">
+      <span>${badge(etq('estadoPlan', e.estadoPlan), BADGE_PLAN[e.estadoPlan])}</span>
+      <span>Tareas: <b>${e.tareas.hechas}/${e.tareas.total}</b>${e.tareas.vencidas ? ` · <b class="txt-alerta">${e.tareas.vencidas} vencida(s)</b>` : ''}</span>
+      <span>Bitácora: ${e.ultimaBitacora ? hace(e.ultimaBitacora) : 'sin registro'}</span>
+      <span>Ánimo: ${dotSem('VERDE')}${e.semaforo.VERDE} ${dotSem('AMARILLO')}${e.semaforo.AMARILLO} ${dotSem('ROJO')}${e.semaforo.ROJO}</span>
     </div>
-
-    <div class="two-col section-gap">
-      <div>
-        <div class="card section-gap">
-          <div class="card-title">¿Qué hago ahora?</div>
-          <div class="assistant-box">
-            <div class="assistant-label"><span class="assistant-pulse"></span>Recomendación del asistente</div>
-            <div class="assistant-msg">${esc(d.recomendacion?.mensaje || 'No hay recomendaciones en este momento.')}</div>
-          </div>
-          <button type="button" class="btn btn-primary" style="margin-top:14px;" id="btnIrHoy">Ir a Mi clase de hoy →</button>
-        </div>
-
-        ${d.tendencia ? `
-        <div class="card">
-          <div class="card-title">¿Qué está pasando?</div>
-          <p style="font-size:13.5px; line-height:1.6; color:var(--ink-900);">${esc(d.tendencia.mensaje)}</p>
-        </div>` : ''}
-      </div>
-
-      <div>
-        <div class="card section-gap">
-          <div class="card-title">Alertas</div>
-          ${d.notifs.length
-            ? d.notifs.map(n=>`<div class="alert-item ${n.nivel==='ALTA'?'alta':''}">⚠ ${esc(n.mensaje)}</div>`).join('')
-            : `<p style="font-size:12.5px; color:var(--ink-600);">No tienes alertas pendientes.</p>`}
-        </div>
-      </div>
+    ${e.alertas.length ? `<ul class="lista-alertas">${e.alertas.map((a) => `<li class="${a.nivel === 'ALTA' ? 'alta' : ''}">${esc(a.mensaje)}</li>`).join('')}</ul>` : '<p class="field-hint">Sin alertas.</p>'}
+    <div class="acciones" style="margin-top:10px;">
+      <button type="button" class="btn btn-primary btn-sm" data-accion="ir" data-pantalla="equipo" data-id="${e.id}" data-exp="${expId}">Seguimiento del equipo →</button>
     </div>
-  `;
-}
-
-// ============================================================
-// PANTALLA: HOY EN AULA VIVA
-// ============================================================
-function screenHoyEnAulaViva(){
-  if(state.flowStep > 0) return renderFlujoActividad();
-
-  const a = state.cache.actividadHoy;
-  if(!a){
-    return `
-      <div class="page-head"><h1>Mi clase de hoy</h1><p>Todo lo que necesitas para la jornada de hoy, en un solo lugar.</p></div>
-      ${emptyState('No tienes ninguna actividad programada para hoy.', 'Puedes revisar las próximas en "Mis actividades".', ['Ver mis actividades','actividades'])}
-    `;
-  }
-
-  return `
-    <div class="page-head">
-      <h1>Mi clase de hoy</h1>
-      <p>Revisa la actividad y, cuando estés en el salón, pulsa <b>Comenzar la clase</b>. Te guiaremos en 5 pasos.</p>
-    </div>
-
-    <div class="card">
-      <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:16px;">
-        <div>
-          <span class="badge badge-info"><span class="badge-dot-icon"></span>Fase ${a.fase.numero} · ${esc(a.fase.nombre)}</span>
-          <h2 style="font-family:var(--font-display); font-size:20px; margin-top:10px; color:var(--moss-900);">${esc(a.nombre)}</h2>
-          <div class="stat-sub" style="margin-top:4px;">Grupo ${esc(a.grupo?.nombre||'—')} · ${formatDate(a.fechaProgramada)} ${a.duracion?'· '+a.duracion:''}</div>
-        </div>
-      </div>
-
-      <p style="font-size:13.5px; line-height:1.6; margin-bottom:18px;"><b>Objetivo:</b> ${esc(a.objetivo)}</p>
-
-      <div class="grid grid-2 section-gap">
-        <div>
-          <div class="card-title">Recursos</div>
-          <ul style="font-size:12.5px; line-height:1.9; padding-left:18px; color:var(--ink-900);">
-            ${(a.recursos||[]).map(r=>`<li>${esc(r)}</li>`).join('') || '<li>Sin recursos configurados</li>'}
-          </ul>
-        </div>
-        <div>
-          <div class="card-title">Roles</div>
-          <ul style="font-size:12.5px; line-height:1.9; padding-left:18px; color:var(--ink-900);">
-            ${(a.roles||[]).map(r=>`<li>${esc(r)}</li>`).join('') || '<li>Sin roles configurados</li>'}
-          </ul>
-        </div>
-      </div>
-
-      <div class="grid grid-2 section-gap">
-        <div>
-          <div class="card-title">Metodología</div>
-          <p style="font-size:12.5px; color:var(--ink-900);">${esc(a.metodologia || '—')}</p>
-        </div>
-        <div>
-          <div class="card-title">Evidencia esperada</div>
-          <p style="font-size:12.5px; color:var(--ink-900);">${a.evidenciaRequerida ? (a.productoEsperado || 'Sí, ver instrucciones al cerrar la sesión') : 'No requiere evidencia'}</p>
-        </div>
-      </div>
-
-      <div class="card" style="background:var(--paper-100); border:1px dashed var(--line);">
-        <div class="card-title">Meta SMART</div>
-        <p style="font-size:12.5px; color:var(--ink-900);">${esc(a.metaSmart || 'Sin definir')}</p>
-      </div>
-
-      <button type="button" class="btn btn-primary btn-lg btn-block" style="margin-top:20px;" id="btnComenzar">▶ Comenzar la clase (5 pasos)</button>
-    </div>
-  `;
-}
-
-// ============================================================
-// FLUJO DE EJECUCIÓN DE ACTIVIDAD (pasos 1-5) — con backend real
-// ============================================================
-function renderFlujoActividad(){
-  const a = state.cache.actividadHoy;
-  const steps = ['Preparación','Inicio','Implementación','Evidencia','Cierre'];
-  const pasoActual = Math.min(state.flowStep, 5);
-  const stepper = state.flowStep <= 5 ? `
-    <p class="flow-counter" aria-live="polite">Paso ${pasoActual} de 5 · <b>${steps[pasoActual-1]}</b></p>
-    <ol class="stepper" aria-label="Pasos de la sesión">
-      ${steps.map((s,i)=>{
-        const n = i+1;
-        const st = n < state.flowStep ? 'done' : n===state.flowStep ? 'active' : 'pending';
-        return `<li class="step ${st}" ${st==='active'?'aria-current="step"':''}><span class="step-bar"></span><span class="step-label">${n}. ${s}</span></li>`;
-      }).join('')}
-    </ol>` : '';
-
-  let body = '';
-  if(state.flowStep===1) body = pasoPreparacion();
-  else if(state.flowStep===2) body = pasoInicio();
-  else if(state.flowStep===3) body = pasoImplementacion();
-  else if(state.flowStep===4) body = pasoEvidencia();
-  else if(state.flowStep===5) body = pasoCierre();
-  else if(state.flowStep===6) body = pasoConfirmacion();
-
-  const aviso = state._avisoFlujo ? `<div class="msg-aviso" role="status">${esc(state._avisoFlujo)}</div>` : '';
-  return `<div class="page-head"><h1>${esc(a.nombre)}</h1><p>Grupo ${esc(a.grupo?.nombre||'—')} · ${formatDate(a.fechaProgramada)}</p></div>${stepper}${aviso}<div class="card" id="flujoCard">${body}</div>`;
-}
-
-// Botones de navegación del flujo: siempre "Atrás" + "Siguiente" en el mismo lugar.
-function accionesPaso(textoSiguiente, deshabilitado=false){
-  return `
-    <div class="flow-actions">
-      <button type="button" class="btn btn-secondary" id="btnPrevStep">← Atrás</button>
-      <button type="button" class="btn btn-primary" id="btnNextStep" ${deshabilitado?'disabled aria-describedby="ayudaPaso"':''}>${textoSiguiente}</button>
-    </div>`;
-}
-
-function pasoPreparacion(){
-  const items = [
-    ['recursos','Tengo listos los recursos y materiales'], ['espacio','El salón está organizado'],
-    ['roles','Los roles de los equipos están definidos'], ['meta','La meta SMART está lista para compartir'],
-  ];
-  const listos = Object.values(state.checklist).every(Boolean);
-  return `
-    <h2 class="card-title">Paso 1 · Preparación</h2>
-    <p class="paso-ayuda">Antes de empezar, marca lo que ya tienes listo.</p>
-    <div role="group" aria-label="Lista de preparación">
-    ${items.map(([key,label])=>`
-      <button type="button" class="checklist-item" role="checkbox" aria-checked="${state.checklist[key]?'true':'false'}" data-check="${key}">
-        <span class="check-box ${state.checklist[key]?'checked':''}" aria-hidden="true"></span>
-        <span>${label}</span>
-      </button>
-    `).join('')}
-    </div>
-    <p class="field-hint" id="ayudaPaso" ${listos?'hidden':''}>Marca las cuatro casillas para continuar.</p>
-    ${accionesPaso('Continuar a Inicio →', !listos)}
-  `;
-}
-
-function pasoInicio(){
-  const a = state.cache.actividadHoy;
-  return `
-    <h2 class="card-title">Paso 2 · Inicio</h2>
-    <p class="paso-ayuda">Lee o proyecta estas instrucciones para el grupo:</p>
-    <div class="card" style="background:var(--paper-100);">
-      <p style="font-size:15px; line-height:1.7;">${esc(a.descripcion || a.objetivo)}</p>
-    </div>
-    ${accionesPaso('Iniciar implementación →')}
-  `;
-}
-
-function pasoImplementacion(){
-  return `
-    <h2 class="card-title">Paso 3 · Implementación</h2>
-    <p class="paso-ayuda">Observa el trabajo de los equipos. La participación, colaboración y autonomía se califican al final, en el cierre.</p>
-    <div class="field">
-      <label for="observacionesLibres">Notas de lo que observas (opcional)</label>
-      <textarea id="observacionesLibres" placeholder="Ej: El equipo 2 tuvo dificultad para ponerse de acuerdo en el diseño inicial...">${esc(state._observaciones || '')}</textarea>
-      <p class="field-hint">Estas notas son solo para ti durante la sesión.</p>
-    </div>
-    ${accionesPaso('Continuar a Evidencia →')}
-  `;
-}
-
-function pasoEvidencia(){
-  return `
-    <h2 class="card-title">Paso 4 · Evidencia</h2>
-    <p class="paso-ayuda">Describe en pocas palabras qué produjo el grupo. Por ahora la evidencia se registra como texto (subir fotos llegará más adelante).</p>
-    <div class="field">
-      <label for="evidenciaDescripcion">Descripción de la evidencia</label>
-      <textarea id="evidenciaDescripcion" placeholder="Ej: Prototipo funcional construido por el equipo 2, generó 1.2W en la prueba final.">${esc(state._evidenciaDescripcion || '')}</textarea>
-    </div>
-    ${accionesPaso('Continuar a Cierre →')}
-  `;
-}
-
-function pasoCierre(){
-  const scales = ['participacion','colaboracion','autonomia'];
-  const scaleLabels = {
-    participacion:'¿Cómo fue la participación?',
-    colaboracion:'¿Cómo fue la colaboración?',
-    autonomia:'¿Cómo fue la autonomía (trabajo sin ayuda) del grupo?'
-  };
-  const nivelTexto = { 1:'muy baja', 2:'baja', 3:'media', 4:'alta', 5:'muy alta' };
-  const dificultades = ['Tiempo insuficiente','Falta de materiales','Conflicto en equipos','Dificultad técnica','Ninguna'];
-
-  return `
-    <h2 class="card-title">Paso 5 · Cierre de la sesión</h2>
-    <p class="paso-ayuda">Toma menos de dos minutos. Los campos con <span class="req">*</span> son obligatorios.</p>
-
-    ${scales.map(key=>`
-      <div class="field" id="campo_${key}">
-        <p class="field-label" id="lbl_${key}">${scaleLabels[key]} <span class="req" aria-hidden="true">*</span></p>
-        <div class="scale-row" data-scale="${key}" role="group" aria-labelledby="lbl_${key}">
-          ${[1,2,3,4,5].map(n=>`<button type="button" class="scale-opt ${state.cierre[key]===n?'selected':''}" data-val="${n}" aria-pressed="${state.cierre[key]===n}" aria-label="${n} de 5, ${nivelTexto[n]}">${n}</button>`).join('')}
-        </div>
-        <div class="scale-anchors" aria-hidden="true"><span>1 = muy baja</span><span>5 = muy alta</span></div>
-      </div>
-    `).join('')}
-
-    <div class="field" id="campo_metaSmart">
-      <p class="field-label" id="lbl_metaSmart">¿Se cumplió la meta SMART? <span class="req" aria-hidden="true">*</span></p>
-      <div class="choice-row" data-choice="metaSmart" role="group" aria-labelledby="lbl_metaSmart">
-        ${['Sí','Parcialmente','No'].map(v=>`<button type="button" class="choice-pill ${state.cierre.metaSmart===v?'selected':''}" data-val="${v}" aria-pressed="${state.cierre.metaSmart===v}">${v}</button>`).join('')}
-      </div>
-    </div>
-
-    <div class="field">
-      <p class="field-label" id="lbl_dificultad">¿Cuál fue la principal dificultad? (opcional)</p>
-      <div class="choice-row" data-choice="dificultad" role="group" aria-labelledby="lbl_dificultad">
-        ${dificultades.map(v=>`<button type="button" class="choice-pill ${state.cierre.dificultad===v?'selected':''}" data-val="${v}" aria-pressed="${state.cierre.dificultad===v}">${v}</button>`).join('')}
-      </div>
-    </div>
-
-    <div class="field">
-      <label for="ajusteText">¿Qué ajustarías para la próxima sesión? (opcional)</label>
-      <textarea id="ajusteText" placeholder="Ej: Dar 10 minutos más para la prueba del prototipo.">${esc(state.cierre.ajuste)}</textarea>
-    </div>
-
-    <div id="cierreErrorBox" class="msg-error" role="alert" hidden></div>
-    <div class="flow-actions">
-      <button type="button" class="btn btn-secondary" id="btnPrevStep">← Atrás</button>
-      <button type="button" class="btn btn-primary btn-lg" id="btnGuardarCierre">Guardar cierre</button>
-    </div>
-  `;
-}
-
-function pasoConfirmacion(){
-  const r = state.cache.ultimoCierre;
-  if(!r) return emptyState('No se encontró el resultado del cierre.');
-  const { resumen, paraLaProximaSesion } = r;
-  const metaLabel = { SI:'Sí', PARCIALMENTE:'Parcialmente', NO:'No' }[resumen.metaSmartCumplida] || resumen.metaSmartCumplida;
-  return `
-    <div style="text-align:center; padding:30px 10px;">
-      <div class="ok-icon" aria-hidden="true">✓</div>
-      <h2 style="font-family:var(--font-display); font-size:20px; color:var(--moss-900); margin-bottom:10px;" tabindex="-1" id="tituloConfirmacion">Cierre guardado correctamente</h2>
-      <p style="font-size:14px; color:var(--ink-600); max-width:420px; margin:0 auto 20px;">
-        Se actualizaron los indicadores, se registró la evidencia y el asistente revisó la sesión.
-      </p>
-
-      ${(()=>{ const c = state.cache.cierreActividad; if(!c) return '';
-        return c.ok
-          ? `<div class="msg-ok" role="status" style="max-width:460px; margin:0 auto 16px; text-align:left;">✓ La actividad quedó marcada como <b>completada</b>.</div>`
-          : `<div class="msg-aviso" role="status" style="max-width:460px; margin:0 auto 16px; text-align:left;">El cierre se guardó, pero la actividad <b>sigue abierta</b>: ${esc(c.mensaje)}</div>`; })()}
-      <div class="card" style="text-align:left; max-width:460px; margin:0 auto 20px;">
-        <div class="card-title">Lo registrado hoy</div>
-        <div class="ind-row"><div class="ind-top"><span class="ind-name">Participación</span><span class="ind-nums"><b>${esc(resumen.participacion)}</b>/5</span></div></div>
-        <div class="ind-row"><div class="ind-top"><span class="ind-name">Colaboración</span><span class="ind-nums"><b>${esc(resumen.colaboracion)}</b>/5</span></div></div>
-        <div class="ind-row"><div class="ind-top"><span class="ind-name">Autonomía</span><span class="ind-nums"><b>${esc(resumen.autonomia)}</b>/5</span></div></div>
-        <div class="ind-row"><div class="ind-top"><span class="ind-name">Meta SMART</span><span class="ind-nums">${esc(metaLabel)}</span></div></div>
-      </div>
-
-      <div class="assistant-box" style="text-align:left; max-width:460px; margin:0 auto;">
-        <div class="assistant-label"><span class="assistant-pulse"></span>Para la próxima sesión</div>
-        <div class="assistant-msg">${esc(paraLaProximaSesion)}</div>
-      </div>
-
-      <button type="button" class="btn btn-secondary" style="margin-top:22px;" id="btnVolverInicio">Volver a Mi implementación</button>
-    </div>
-  `;
-}
-
-// Estado vacío con explicación y, si aplica, un siguiente paso.
-function emptyState(mensaje, ayuda='', accion=null){
-  return `<div class="card empty-state">
-    <div class="empty-icon" aria-hidden="true">○</div>
-    <p class="empty-title">${mensaje}</p>
-    ${ayuda ? `<p class="empty-help">${ayuda}</p>` : ''}
-    ${accion ? `<button type="button" class="btn btn-secondary" onclick="goto('${accion[1]}')">${accion[0]}</button>` : ''}
   </div>`;
 }
 
-// ============================================================
-// PANTALLA: LAS SIETE FASES
-// ============================================================
-function screenFases(){
-  const fases = state.cache.fases || [];
-  if(!fases.length) return emptyState('Aún no hay un proyecto configurado con fases.');
-
-  const estadoInfo = { COMPLETADA:['done','✓','Completada','badge-ok'], EN_EJECUCION:['active',null,'En ejecución','badge-info'], NO_INICIADA:['pending',null,'No iniciada','badge-neutral'] };
-
-  let ringsWithConnectors = '';
-  fases.forEach((f,i)=>{
-    const [cls, mark] = estadoInfo[f.estado] || estadoInfo.NO_INICIADA;
-    ringsWithConnectors += `<div class="phase-node ${cls}"><div class="phase-ring">${mark || f.numero}</div><div class="phase-node-label">${esc(f.nombre)}</div><div class="phase-node-period">${esc(f.periodo)}</div></div>`;
-    if(i < fases.length-1) ringsWithConnectors += `<div class="phase-connector ${f.estado==='COMPLETADA'?'filled':''}"></div>`;
-  });
-
+function pMiAula() {
+  const d = state.cache.inicio;
+  const nueva = '<button type="button" class="btn btn-primary" data-accion="ir" data-pantalla="nueva-experiencia">+ Preparar experiencia</button>';
+  if (!d.enCurso.length && !d.enPreparacion.length) {
+    return `<div class="page-head"><h1>Mi aula</h1></div>${emptyState('Todavía no tienes experiencias de aula.', 'Prepara una experiencia: el reto o pregunta detonante, los objetivos, los productos esperados y los equipos. Luego la inicias en la fase Idear.', ['+ Preparar experiencia', 'nueva-experiencia'])}`;
+  }
   return `
-    <div class="page-head"><h1>Las siete fases</h1><p>Ciclo de implementación: planificar → preparar → implementar → observar → registrar → evaluar → interpretar → ajustar → volver a implementar.</p></div>
-
-    <div class="card section-gap"><div class="phase-ring-wrap">${ringsWithConnectors}</div></div>
-
-    <div class="grid grid-2">
-      ${fases.map(f=>{
-        const [,, label, badgeClass] = estadoInfo[f.estado] || estadoInfo.NO_INICIADA;
-        return `
+    <div class="page-head page-head-row"><div><h1>Mi aula</h1><p>Así van tus experiencias. Los colores de cada equipo se calculan solos con sus tareas, bitácora, evidencias y semáforo.</p></div>${nueva}</div>
+    ${d.enCurso.map((t) => {
+      const x = t.experiencia;
+      return `<section class="section-gap">
         <div class="card">
-          <div style="display:flex; justify-content:space-between; align-items:flex-start;">
-            <div>
-              <span class="badge ${badgeClass}"><span class="badge-dot-icon"></span>${label}</span>
-              <h3 style="font-family:var(--font-display); font-size:16px; margin-top:8px; color:var(--moss-900);">Fase ${f.numero}: ${esc(f.nombre)}</h3>
-            </div>
-            <span class="stat-sub">${esc(f.periodo)}</span>
+          <div class="page-head-row"><div>
+            <h2 class="h2">${esc(x.titulo)}</h2>
+            <div class="list-row-sub">Grupo ${esc(t.grupo.nombre)} · ${x.faseInfo ? `Fase <b>${esc(x.faseInfo.nombre)}</b>` : ''}${x.diasRestantesFase !== null ? ` · ${x.diasRestantesFase >= 0 ? `quedan ${x.diasRestantesFase} días previstos` : `${-x.diasRestantesFase} días más de lo previsto`}` : ''}</div>
           </div>
-          <p style="font-size:12.5px; color:var(--ink-600); margin:10px 0;">${esc(f.objetivo)}</p>
-          <div class="progress-track" style="margin-bottom:8px;"><div class="progress-fill" style="width:${f.avance}%"></div></div>
-          <div class="stat-sub">${f.avance}% de avance · ${f._count?.actividades ?? 0} actividad(es)</div>
-        </div>`;
-      }).join('')}
-    </div>
-  `;
+          <button type="button" class="btn btn-secondary btn-sm" data-accion="ir" data-pantalla="experiencia" data-id="${x.id}">Abrir experiencia →</button></div>
+          ${cicloHtml(x)}
+          ${x.faseInfo ? `<p class="paso-ayuda"><b>Tú:</b> ${esc(x.faseInfo.docente)}</p>` : ''}
+          <div class="grid grid-4">
+            <div class="stat-card"><div class="stat-label">Equipos</div><div class="stat-value">${t.resumen.equipos}</div></div>
+            <div class="stat-card"><div class="stat-label">Al día</div><div class="stat-value txt-ok">${t.resumen.alDia}</div></div>
+            <div class="stat-card"><div class="stat-label">Atención</div><div class="stat-value txt-warn">${t.resumen.atencion}</div></div>
+            <div class="stat-card"><div class="stat-label">En riesgo</div><div class="stat-value txt-alerta">${t.resumen.enRiesgo}</div></div>
+          </div>
+        </div>
+        <div class="grid grid-2" style="margin-top:14px;">${t.equipos.map((e) => tarjetaEquipo(e, x.id)).join('')}</div>
+      </section>`;
+    }).join('')}
+    ${d.enPreparacion.length ? `<div class="card"><div class="card-title">En preparación</div>
+      ${d.enPreparacion.map((x) => `<div class="list-row"><div class="list-row-main"><div><div class="list-row-title">${esc(x.titulo)}</div><div class="list-row-sub">Grupo ${esc(x.grupo.nombre)} · ${x._count.equipos} equipo(s) · inicia ${fecha(x.fechaInicio)}</div></div></div>
+      <button type="button" class="btn btn-secondary btn-sm" data-accion="ir" data-pantalla="experiencia" data-id="${x.id}">Abrir</button></div>`).join('')}</div>` : ''}`;
 }
 
 // ============================================================
-// PANTALLA: ACTIVIDADES
+// EXPERIENCIAS: LISTA Y PREPARACIÓN
 // ============================================================
-function screenActividades(){
-  const actividades = state.cache.actividades || [];
-  const estadoBadge = (e)=>({COMPLETADA:'badge-ok', EN_EJECUCION:'badge-info', REQUIERE_AJUSTE:'badge-danger'}[e] || 'badge-neutral');
-  const estadoLabel = (e)=> etiqueta('estadoActividad', e);
-
-  if(!actividades.length) return `<div class="page-head"><h1>Actividades</h1></div>${emptyState('No hay actividades registradas todavía.', state.role==='docente' ? 'Cuando la coordinación te asigne actividades, aparecerán aquí.' : '')}`;
-
+function pExperiencias() {
+  const lista = state.cache.experiencias || [];
+  const puedeCrear = state.role === 'docente' || state.role === 'coordinador';
   return `
-    <div class="page-head"><h1>Actividades</h1><p>Cada actividad está vinculada a una fase y produce evidencias asociadas a indicadores.</p></div>
-    <div class="card">
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla (desliza para ver más)"><table class="data-table">
-        <thead><tr><th>Actividad</th><th>Fase</th><th>Grupo</th><th>Fecha</th><th>Estado</th></tr></thead>
-        <tbody>
-          ${actividades.map(a=>`
-            <tr>
-              <td style="font-weight:600;">${esc(a.nombre)}</td>
-              <td>Fase ${a.fase?.numero ?? '—'}</td>
-              <td>${esc(a.grupo?.nombre ?? '—')}</td>
-              <td>${formatDate(a.fechaProgramada)}</td>
-              <td><span class="badge ${estadoBadge(a.estado)}"><span class="badge-dot-icon"></span>${estadoLabel(a.estado)}</span></td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table></div>
-    </div>
-  `;
+    <div class="page-head page-head-row"><div><h1>Experiencias de aula</h1><p>Cada experiencia es un reto o pregunta detonante que los equipos trabajan recorriendo el ciclo de co-creación.</p></div>
+    ${puedeCrear ? '<button type="button" class="btn btn-primary" data-accion="ir" data-pantalla="nueva-experiencia">+ Preparar experiencia</button>' : ''}</div>
+    ${lista.length ? `<div class="grid grid-2">${lista.map((x) => `
+      <div class="card">
+        <div class="page-head-row"><b>${esc(x.titulo)}</b>${badge(etq('estadoExp', x.estado), BADGE_EXP[x.estado])}</div>
+        <p class="reto-mini">${esc(x.retoPregunta)}</p>
+        <div class="list-row-sub">Grupo ${esc(x.grupo.nombre)} · ${esc(x.docente.nombre)} · ${fecha(x.fechaInicio)} – ${fecha(x.fechaFin)} · ${x._count.equipos} equipo(s)</div>
+        ${x.estado === 'EN_CURSO' ? cicloHtml(x) : ''}
+        <button type="button" class="btn btn-secondary btn-sm" style="margin-top:10px;" data-accion="ir" data-pantalla="experiencia" data-id="${x.id}">Abrir →</button>
+      </div>`).join('')}</div>` : emptyState('No hay experiencias todavía.')}`;
 }
 
-function screenMiActividad(){
-  const a = state.cache.miActividad;
-  if(!a) return `<div class="page-head"><h1>Mi actividad</h1></div>${emptyState('No hay actividades registradas para tu grupo todavía.')}`;
+function pFormExperiencia() {
+  const { grupos, docentes, exp } = state.cache.formExp;
+  const x = exp || {};
+  const hoy = new Date();
+  const roles = x.rolesColaborativos || state.marco?.rolesSugeridos || [];
+  if (!grupos.length) return emptyState('No tienes grupos asignados.', 'Pide a la coordinación que te asigne un grupo para poder preparar experiencias.');
   return `
-    <div class="page-head"><h1>Mi actividad</h1><p>Lo que tu equipo está trabajando.</p></div>
-    <div class="card">
-      <h3 style="font-family:var(--font-display); font-size:18px; color:var(--moss-900);">${esc(a.nombre)}</h3>
-      <p style="font-size:13px; color:var(--ink-600); margin:8px 0 16px;">${esc(a.objetivo)}</p>
-      <div class="card-title">Meta SMART</div>
-      <p style="font-size:13px; line-height:1.7;">${esc(a.metaSmart || 'Sin definir todavía.')}</p>
-      <button type="button" class="btn btn-primary" style="margin-top:16px;" onclick="goto('bitacora')">Escribir en mi bitácora →</button>
-    </div>
-  `;
-}
-
-// ============================================================
-// PANTALLAS: DOCENTES / ESTUDIANTES / GRUPOS
-// ============================================================
-function generarPasswordTemporal(){
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-  let out = '';
-  for(let i=0;i<10;i++) out += chars[Math.floor(Math.random()*chars.length)];
-  return out + '!';
-}
-
-function avisoPasswordGenerada(){
-  const p = state._passwordGenerada;
-  if(!p) return '';
-  return `
-    <div class="assistant-box section-gap">
-      <div class="assistant-label"><span class="assistant-pulse"></span>Cuenta creada</div>
-      <div class="assistant-msg">
-        <b>${esc(p.nombre)}</b> (${esc(p.email)})<br>
-        Contraseña temporal: <code style="background:rgba(255,255,255,.15); padding:2px 8px; border-radius:4px;">${esc(p.password)}</code><br>
-        <span style="font-size:11.5px; opacity:.85;">Cópiala y compártela de forma segura por fuera de la app — no vuelve a mostrarse. La persona podrá cambiarla luego desde su perfil.</span>
-      </div>
-    </div>
-  `;
-}
-
-function formularioCrearUsuario(rol, grupos){
-  const etiqueta = rol==='DOCENTE' ? 'docente' : 'estudiante';
-  return `
-    <div class="card section-gap" style="border:1px dashed var(--line); background:var(--paper-100);">
-      <div class="card-title">Nuevo ${etiqueta}</div>
+    <div class="page-head"><h1>${exp ? 'Editar experiencia' : 'Preparar experiencia de aula'}</h1>
+      <p>Antes del ciclo defines el reto, lo que se espera lograr y cómo se valorará. Puedes editarlo después.</p></div>
+    <form class="card" data-form="experiencia" ${exp ? `data-id="${x.id}"` : ''} novalidate>
+      <div class="card-title">1. El reto</div>
+      <div class="field"><label for="fxTitulo">Nombre de la experiencia <span class="req">*</span></label><input type="text" id="fxTitulo" name="titulo" value="${esc(x.titulo)}" required maxlength="150" placeholder="Ej: Energía para mi barrio"></div>
+      <div class="field"><label for="fxReto">Pregunta detonante o reto <span class="req">*</span></label><textarea id="fxReto" name="retoPregunta" required placeholder="Ej: ¿Cómo podríamos llevar energía limpia a un espacio del barrio?">${esc(x.retoPregunta)}</textarea></div>
       <div class="grid grid-2">
-        <div class="field"><label for="nuevoNombre">Nombre completo</label><input type="text" id="nuevoNombre" placeholder="Ej: Ana Torres" autocomplete="off"></div>
-        <div class="field"><label for="nuevoEmail">Correo</label><input type="email" id="nuevoEmail" placeholder="ana.torres@aulaviva.edu.co" autocomplete="off"></div>
+        <div class="field"><label for="fxGrupo">Grupo <span class="req">*</span></label><select id="fxGrupo" name="grupoId" required ${exp && x.estado === 'EN_CURSO' ? 'disabled' : ''}>
+          ${grupos.map((g) => `<option value="${g.id}" ${x.grupoId === g.id || x.grupo?.id === g.id ? 'selected' : ''}>${esc(g.nombre)}</option>`).join('')}</select></div>
+        ${state.role === 'coordinador' && !exp ? `<div class="field"><label for="fxDocente">Docente a cargo <span class="req">*</span></label><select id="fxDocente" name="docenteId" required>${docentes.map((d) => `<option value="${d.id}">${esc(d.nombre)}</option>`).join('')}</select></div>` : ''}
       </div>
-      ${rol==='ESTUDIANTE' ? `
-      <div class="field">
-        <label for="nuevoGrupo">Grupo</label>
-        <select id="nuevoGrupo">
-          <option value="">Selecciona un grupo</option>
-          ${(grupos||[]).map(g=>`<option value="${g.id}">${esc(g.nombre)}</option>`).join('')}
-        </select>
+      <div class="grid grid-2">
+        <div class="field"><label for="fxIni">Inicio <span class="req">*</span></label><input type="date" id="fxIni" name="fechaInicio" value="${isoDia(x.fechaInicio || hoy)}" required></div>
+        <div class="field"><label for="fxFin">Cierre <span class="req">*</span></label><input type="date" id="fxFin" name="fechaFin" value="${isoDia(x.fechaFin || new Date(hoy.getTime() + 28 * 86400000))}" required></div>
+      </div>
+      <p class="field-hint">El periodo se reparte entre las cinco fases; luego lo ajustas si lo necesitas.</p>
+      <div class="card-title" style="margin-top:18px;">2. Lo que se espera</div>
+      <div class="field"><label for="fxObj">Objetivos</label><textarea id="fxObj" name="objetivos">${esc(x.objetivos)}</textarea></div>
+      <div class="field"><label for="fxComp">Competencias (una por línea)</label><textarea id="fxComp" name="competencias">${esc((x.competencias || []).join('\n'))}</textarea></div>
+      <div class="field"><label for="fxProd">Productos esperados</label><textarea id="fxProd" name="productosEsperados">${esc(x.productosEsperados)}</textarea></div>
+      <div class="field"><label for="fxMicro">Micro-entregables sugeridos (uno por línea)</label><textarea id="fxMicro" name="microentregablesSugeridos" placeholder="Ej: Lista de materiales&#10;Boceto del prototipo">${esc((x.microentregablesSugeridos || []).join('\n'))}</textarea>
+        <p class="field-hint">Ayudan a los equipos a planificar: aparecen como punto de partida en su plan de acción.</p></div>
+      <div class="field"><label for="fxCrit">Criterios de valoración</label><textarea id="fxCrit" name="criteriosValoracion">${esc(x.criteriosValoracion)}</textarea></div>
+      <div class="card-title" style="margin-top:18px;">3. Recursos y roles</div>
+      <div class="field"><label for="fxRec">Recursos (matriz de trabajo, agenda de aprendizaje, fichas…)</label><textarea id="fxRec" name="recursos">${esc(x.recursos)}</textarea></div>
+      <div class="field"><label for="fxRoles">Roles colaborativos (uno por línea)</label><textarea id="fxRoles" name="rolesColaborativos">${esc(roles.join('\n'))}</textarea></div>
+      <div class="msg-error" data-error hidden role="alert"></div>
+      <div class="acciones">
+        <button type="submit" class="btn btn-primary">${exp ? 'Guardar cambios' : 'Guardar y armar equipos →'}</button>
+        <button type="button" class="btn btn-secondary" data-accion="volver">Cancelar</button>
+      </div>
+    </form>`;
+}
+
+// ============================================================
+// EXPERIENCIA (vista del docente / coordinación)
+// ============================================================
+function pExperiencia() {
+  const { exp, tablero } = state.cache.experiencia;
+  const gestiona = (state.role === 'docente' || state.role === 'coordinador') && exp.estado !== 'CERRADA';
+  const sinIniciar = exp.estado === 'BORRADOR' || exp.estado === 'PREPARADA';
+  const tab = sinIniciar ? 'preparacion' : state.ui.tabExp;
+  const sig = exp.faseActual ? FASES[FASES.indexOf(exp.faseActual) + 1] : null;
+  const tabs = [['equipos', 'Equipos'], ['fase', `Fase: ${NOMBRE_FASE[state.ui.faseVista]}`], ['evaluacion', 'Evaluación'], ['preparacion', 'Preparación']];
+
+  return `
+    <div class="page-head">
+      <button type="button" class="btn-link" data-accion="ir" data-pantalla="${state.role === 'docente' ? 'inicio' : 'experiencias'}">← Volver</button>
+      <div class="page-head-row"><h1>${esc(exp.titulo)}</h1>${badge(etq('estadoExp', exp.estado), BADGE_EXP[exp.estado])}</div>
+      <p class="reto">${esc(exp.retoPregunta)}</p>
+      <p class="list-row-sub">Grupo ${esc(exp.grupo.nombre)} · ${esc(exp.docente.nombre)} · ${fechaLarga(exp.fechaInicio)} – ${fechaLarga(exp.fechaFin)}</p>
+    </div>
+    ${!sinIniciar ? `<div class="card section-gap">
+      ${cicloHtml(exp, { clicable: true, vista: state.ui.faseVista })}
+      ${exp.faseInfo ? `<p class="paso-ayuda"><b>${esc(exp.faseInfo.nombre)}:</b> ${esc(exp.faseInfo.proposito)}<br><b>Estudiantes:</b> ${esc(exp.faseInfo.estudiante)}<br><b>Docente:</b> ${esc(exp.faseInfo.docente)}</p>` : ''}
+      ${gestiona && exp.estado === 'EN_CURSO' ? `<div class="acciones">
+        ${sig ? `<button type="button" class="btn btn-primary" data-accion="avanzar">Pasar a ${NOMBRE_FASE[sig]} →</button>` : ''}
+        <button type="button" class="btn btn-secondary" data-accion="mostrar" data-objetivo="panelIterar">↺ Iterar</button>
+        <button type="button" class="btn btn-secondary" data-accion="mostrar" data-objetivo="panelPausa">⏸ Pausa metacognitiva</button>
+        <button type="button" class="btn btn-secondary" data-accion="alertas">Revisar alertas ahora</button>
+        <button type="button" class="btn btn-secondary" data-accion="informe" data-id="${exp.id}">⬇ Informe</button>
+      </div>
+      <form class="subpanel" id="panelIterar" data-form="iterar" hidden>
+        <p class="paso-ayuda">Iterar es volver a una fase para mejorar lo hecho. Se abre una nueva vuelta del ciclo y se conserva todo lo anterior.</p>
+        <div class="field"><label for="itFase">Volver a</label><select id="itFase" name="fase">${FASES.slice(0, FASES.indexOf(exp.faseActual) + 1).map((f) => `<option value="${f}">${NOMBRE_FASE[f]}</option>`).join('')}</select></div>
+        <div class="field"><label for="itMotivo">¿Por qué?</label><input type="text" id="itMotivo" name="motivo" placeholder="Ej: falta medir en la tarde"></div>
+        <button type="submit" class="btn btn-primary btn-sm">Iterar</button>
+      </form>
+      <form class="subpanel" id="panelPausa" data-form="pausa" hidden>
+        <p class="paso-ayuda">Llega como aviso a cada estudiante y la responde en su bitácora.</p>
+        <div class="chips">${['¿Qué estrategia te está funcionando?', '¿Qué no has entendido todavía?', '¿Cómo te estás sintiendo con tu equipo?', '¿Qué harías distinto si empezaras hoy?'].map((q) => `<button type="button" class="chip" data-accion="chip" data-destino="pausaPregunta" data-texto="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+        <div class="field" style="margin-top:10px;"><label for="pausaPregunta">Pregunta</label><input type="text" id="pausaPregunta" name="pregunta" required minlength="5"></div>
+        <button type="submit" class="btn btn-primary btn-sm">Enviar a los estudiantes</button>
+      </form>` : ''}
+      ${exp.estado === 'CERRADA' ? `<div class="acciones"><button type="button" class="btn btn-secondary" data-accion="informe" data-id="${exp.id}">⬇ Informe</button></div>` : ''}
+    </div>
+    <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<button type="button" class="tab ${tab === k ? 'active' : ''}" role="tab" aria-selected="${tab === k}" data-accion="tab-exp" data-tab="${k}">${esc(t)}</button>`).join('')}</div>` : ''}
+    ${tab === 'equipos' ? panelEquipos(exp, tablero)
+      : tab === 'fase' ? panelFase(exp)
+      : tab === 'evaluacion' ? panelEvaluacion(exp)
+      : panelPreparacion(exp, gestiona)}`;
+}
+
+function panelEquipos(exp, tablero) {
+  if (!tablero) {
+    return `<div class="grid grid-2">${exp.equipos.map((e) => `<div class="card"><b>${esc(e.nombre)}</b>${badge(etq('estadoPlan', e.estadoPlan), BADGE_PLAN[e.estadoPlan])}
+      <div class="list-row-sub">${e.miembros.map((m) => esc(m.estudiante.nombre)).join(', ')}</div>
+      <button type="button" class="btn btn-secondary btn-sm" style="margin-top:8px;" data-accion="ir" data-pantalla="equipo" data-id="${e.id}">Ver equipo →</button></div>`).join('')}</div>`;
+  }
+  const emo = state.cache.experiencia.emociones || [];
+  const ultimos = {};
+  emo.forEach((r) => { if (!ultimos[r.estudiante.id]) ultimos[r.estudiante.id] = r; });
+  const rojos = Object.values(ultimos).filter((r) => r.color === 'ROJO');
+  return `
+    ${rojos.length ? `<div class="msg-aviso"><b>Semáforo en rojo:</b> ${rojos.map((r) => `${esc(r.estudiante.nombre)}${r.nota ? ` («${esc(r.nota)}»)` : ''}`).join('; ')}</div>` : ''}
+    <div class="grid grid-2">${tablero.equipos.map((e) => tarjetaEquipo(e, exp.id)).join('')}</div>`;
+}
+
+function muroAportes(aportes, gestiona) {
+  if (!aportes.length) return '<p class="field-hint">Todavía no hay aportes.</p>';
+  return `<div class="muro">${aportes.map((a) => `
+    <div class="aporte ${a.destacado ? 'destacado' : ''}">
+      <div class="list-row-sub">${etq('tipoAporte', a.tipo)} · ${esc(a.autor.nombre)}${a.equipo ? ` · ${esc(a.equipo.nombre)}` : ''}</div>
+      <p>${esc(a.texto)}</p>
+      ${gestiona ? `<button type="button" class="btn-link" data-accion="destacar" data-id="${a.id}">${a.destacado ? '★ Destacado' : '☆ Destacar'}</button>` : a.destacado ? '<span class="list-row-sub">★ Destacado por el docente</span>' : ''}
+    </div>`).join('')}</div>`;
+}
+
+function panelFase(exp) {
+  const { aportes, tablero, resumen } = state.cache.experiencia;
+  const f = state.ui.faseVista;
+  const gestiona = (state.role === 'docente' || state.role === 'coordinador') && exp.estado === 'EN_CURSO';
+  const info = infoFase(f);
+  const instrumentos = (info.instrumentos || []).map((k) => state.marco?.instrumentos[k]?.nombre).filter(Boolean);
+  let cuerpo = '';
+  if (f === 'IDEAR') {
+    cuerpo = `<div class="card section-gap"><div class="card-title">Muro de ideas (${aportes.length})</div>${muroAportes(aportes, gestiona)}</div>
+      <form class="card" data-form="diagnostica">
+        <div class="card-title">Valoración diagnóstica del grupo</div>
+        <div class="field"><label for="vDiag" class="sr-only">Valoración diagnóstica</label><textarea id="vDiag" name="valoracionDiagnostica" placeholder="¿Qué saben? ¿Qué confunden? ¿Qué les interesa?" ${gestiona ? '' : 'readonly'}>${esc(exp.valoracionDiagnostica)}</textarea></div>
+        ${gestiona ? '<button type="submit" class="btn btn-primary btn-sm">Guardar</button>' : ''}
+      </form>`;
+  } else if (f === 'PLANIFICAR') {
+    cuerpo = `<div class="card"><div class="card-title">Planes de los equipos</div>
+      ${exp.equipos.map((e) => `<div class="list-row"><div class="list-row-main"><div><div class="list-row-title">${esc(e.nombre)}</div><div class="list-row-sub">${e.miembros.map((m) => `${esc(m.estudiante.nombre)}${m.rol ? ` (${esc(m.rol)})` : ''}`).join(', ')}</div></div></div>
+        <div class="acciones">${badge(etq('estadoPlan', e.estadoPlan), BADGE_PLAN[e.estadoPlan])}<button type="button" class="btn btn-secondary btn-sm" data-accion="ir" data-pantalla="equipo" data-id="${e.id}">${e.estadoPlan === 'PROPUESTO' ? 'Revisar plan' : 'Ver plan'}</button></div></div>`).join('')}
+      <p class="field-hint" style="margin-top:10px;">Para pasar a Seguir, los planes deben estar aprobados (puedes pasar de todos modos si lo decides).</p></div>`;
+  } else if (f === 'SEGUIR') {
+    cuerpo = tablero ? panelEquipos(exp, tablero) : '<p class="field-hint">El tablero aparece mientras la experiencia está en curso.</p>';
+  } else if (f === 'REVISAR') {
+    cuerpo = tablaEvaluacion(exp, 'REVISAR');
+  } else if (f === 'CONSOLIDAR') {
+    cuerpo = `${tablaEvaluacion(exp, 'CONSOLIDAR')}${resumen ? panelCierre(exp, resumen, gestiona && exp.faseActual === 'CONSOLIDAR') : ''}`;
+  }
+  return `<div class="card section-gap"><div class="card-title">${esc(info.nombre)}</div>
+      <p class="paso-ayuda">${esc(info.proposito || '')}</p>
+      ${instrumentos.length ? `<p class="list-row-sub">Instrumentos: ${instrumentos.map(esc).join(' · ')}</p>` : ''}
+    </div>${cuerpo}`;
+}
+
+function tablaEvaluacion(exp, fase) {
+  const ev = state.cache.experiencia.evaluacion;
+  if (!ev || !ev.filas.length) return '<p class="field-hint">Sin valoraciones todavía.</p>';
+  const gestiona = (state.role === 'docente' || state.role === 'coordinador') && exp.estado === 'EN_CURSO' && exp.faseActual === fase;
+  return `<div class="card section-gap"><div class="card-title">Evaluación de ${NOMBRE_FASE[fase]}</div>
+    <p class="field-hint">Nota = autoevaluación ${Math.round(ev.pesos.AUTOEVALUACION * 100)}% + coevaluación ${Math.round(ev.pesos.COEVALUACION * 100)}% + docente ${Math.round(ev.pesos.DOCENTE * 100)}% (si falta una parte se reparte su peso). Escala 1,0–5,0.</p>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Evaluación por estudiante"><table class="data-table">
+      <thead><tr><th>Estudiante</th><th>Equipo</th><th>Auto</th><th>Co</th><th>Docente</th><th>Nota</th><th>Brecha</th>${gestiona ? '<th></th>' : ''}</tr></thead>
+      <tbody>${ev.filas.map((r) => `<tr>
+        <td><button type="button" class="btn-link" data-accion="ir" data-pantalla="ficha" data-exp="${exp.id}" data-est="${r.estudiante.id}">${esc(r.estudiante.nombre)}</button></td>
+        <td>${esc(r.equipo.nombre)}</td><td>${nota(r.autoevaluacion)}</td><td>${nota(r.coevaluacion)}</td><td>${nota(r.docente)}</td>
+        <td><b>${nota(r.nota)}</b> ${r.nivel ? `<span class="list-row-sub">${etq('nivel', r.nivel)}</span>` : ''}</td>
+        <td>${r.brechaAutoCo === null ? '—' : `<span class="${Math.abs(r.brechaAutoCo) >= 1 ? 'txt-alerta' : ''}">${r.brechaAutoCo > 0 ? '+' : ''}${nota(r.brechaAutoCo)}</span>`}</td>
+        ${gestiona ? `<td><button type="button" class="btn btn-secondary btn-sm" data-accion="ir" data-pantalla="ficha" data-exp="${exp.id}" data-est="${r.estudiante.id}">Valorar</button></td>` : ''}
+      </tr>`).join('')}</tbody></table></div>
+    <p class="field-hint">Una brecha grande (±1,0) entre autoevaluación y coevaluación es una buena conversación para Revisar.</p></div>`;
+}
+
+function panelEvaluacion(exp) {
+  return `<div class="tabs" role="tablist" aria-label="Fase evaluada">${FASES.map((f) => `<button type="button" class="tab ${state.ui.faseVista === f ? 'active' : ''}" data-accion="ver-fase" data-fase="${f}" data-mantener-tab="1">${NOMBRE_FASE[f]}</button>`).join('')}</div>${tablaEvaluacion(exp, state.ui.faseVista)}`;
+}
+
+function panelCierre(exp, r, editable) {
+  const filasTiempo = r.tiempos.map((t) => `<tr><td>${NOMBRE_FASE[t.fase]}${t.iteracion > 1 ? ` (vuelta ${t.iteracion})` : ''}</td><td>${t.diasPrevistos ?? '—'}</td><td>${t.diasReales ?? '—'}</td></tr>`).join('');
+  const cierre = exp.cierre;
+  return `<div class="card section-gap"><div class="card-title">Datos para el cierre (se calculan solos)</div>
+    <div class="grid grid-4">
+      <div class="stat-card"><div class="stat-label">Tareas hechas</div><div class="stat-value">${r.tareas.hechas}/${r.tareas.total}</div><div class="stat-sub">${r.tareas.aTiempo} a tiempo</div></div>
+      <div class="stat-card"><div class="stat-label">Evidencias</div><div class="stat-value">${Object.values(r.evidencias).reduce((a, b) => a + b, 0)}</div><div class="stat-sub">${Object.entries(r.evidencias).map(([k, v]) => `${etq('tipoEvidencia', k)}: ${v}`).join(' · ')}</div></div>
+      <div class="stat-card"><div class="stat-label">Radar inicial → final</div><div class="stat-value">${nota(r.radar.inicial)} → ${nota(r.radar.final)}</div></div>
+      <div class="stat-card"><div class="stat-label">Semáforo</div><div class="stat-value" style="font-size:16px;">${dotSem('VERDE')} ${r.semaforo.VERDE || 0} ${dotSem('AMARILLO')} ${r.semaforo.AMARILLO || 0} ${dotSem('ROJO')} ${r.semaforo.ROJO || 0}</div></div>
+    </div>
+    <div class="table-wrap" style="margin-top:12px;"><table class="data-table"><thead><tr><th>Fase</th><th>Días previstos</th><th>Días reales</th></tr></thead><tbody>${filasTiempo}</tbody></table></div>
+  </div>
+  ${cierre ? `<div class="card"><div class="card-title">Cierre del docente</div>
+      ${[['Evidencias', cierre.analisisEvidencias], ['Tiempos', cierre.analisisTiempos], ['Recursos', cierre.analisisRecursos], ['Lecciones', cierre.lecciones]].map(([t, v]) => `<p><b>${t}:</b> ${esc(v || '—')}</p>`).join('')}</div>`
+    : editable ? `<form class="card" data-form="cerrar">
+      <div class="card-title">Cerrar la experiencia</div>
+      <div class="field"><label for="ciEvid">Análisis de evidencias</label><textarea id="ciEvid" name="analisisEvidencias"></textarea></div>
+      <div class="field"><label for="ciTiempo">Análisis de tiempos</label><textarea id="ciTiempo" name="analisisTiempos" placeholder="Compara días previstos y reales."></textarea></div>
+      <div class="field"><label for="ciRec">Análisis de recursos</label><textarea id="ciRec" name="analisisRecursos"></textarea></div>
+      <div class="field"><label for="ciLec">Lecciones para la próxima experiencia</label><textarea id="ciLec" name="lecciones"></textarea></div>
+      <div class="msg-error" data-error hidden role="alert"></div>
+      <button type="submit" class="btn btn-primary">Cerrar experiencia</button></form>` : ''}`;
+}
+
+function panelPreparacion(exp, gestiona) {
+  const asignados = new Set(exp.equipos.flatMap((e) => e.miembros.map((m) => m.estudianteId)));
+  const libres = (exp.grupo.estudiantes || []).filter((s) => !asignados.has(s.id));
+  const editableEquipos = gestiona && exp.estado !== 'CERRADA';
+  const datos = [['Objetivos', exp.objetivos], ['Competencias', (exp.competencias || []).join(' · ')], ['Productos esperados', exp.productosEsperados], ['Micro-entregables sugeridos', (exp.microentregablesSugeridos || []).join(' · ')], ['Criterios de valoración', exp.criteriosValoracion], ['Recursos', exp.recursos], ['Roles colaborativos', (exp.rolesColaborativos || []).join(' · ')]];
+  return `
+    <div class="card section-gap">
+      <div class="page-head-row"><div class="card-title">Preparación</div>${gestiona ? `<button type="button" class="btn btn-secondary btn-sm" data-accion="ir" data-pantalla="nueva-experiencia" data-id="${exp.id}">Editar</button>` : ''}</div>
+      ${datos.map(([t, v]) => `<p class="dato"><b>${t}:</b> ${esc(v || '—')}</p>`).join('')}
+      <p class="dato"><b>Fechas previstas:</b> ${exp.fases.filter((f) => f.iteracion === 1).map((f) => `${NOMBRE_FASE[f.fase]} ${fecha(f.fechaInicioPrevista)}–${fecha(f.fechaFinPrevista)}`).join(' · ')}</p>
+    </div>
+    <div class="card section-gap">
+      <div class="card-title">Equipos (${exp.equipos.length})</div>
+      ${exp.equipos.map((e) => `<div class="list-row"><div class="list-row-main"><div><div class="list-row-title">${esc(e.nombre)}</div><div class="list-row-sub">${e.miembros.map((m) => esc(m.estudiante.nombre)).join(', ') || 'Sin integrantes'}</div></div></div>
+        ${editableEquipos && exp.estado !== 'EN_CURSO' ? `<button type="button" class="btn-link" data-accion="eliminar-equipo" data-id="${e.id}">Quitar</button>` : ''}</div>`).join('') || '<p class="field-hint">Aún no hay equipos.</p>'}
+      ${editableEquipos && libres.length ? `
+        <form class="subpanel" data-form="equipo">
+          <div class="card-title">Nuevo equipo</div>
+          <div class="field"><label for="eqNombre">Nombre</label><input type="text" id="eqNombre" name="nombre" required maxlength="60" value="Equipo ${exp.equipos.length + 1}"></div>
+          <fieldset class="field"><legend class="field-label">Integrantes sin equipo (${libres.length})</legend>
+            <div class="checks">${libres.map((s) => `<label class="check"><input type="checkbox" name="miembro" value="${s.id}"> ${esc(s.nombre)}</label>`).join('')}</div></fieldset>
+          <div class="msg-error" data-error hidden role="alert"></div>
+          <div class="acciones"><button type="submit" class="btn btn-primary btn-sm">Crear equipo</button></div>
+        </form>
+        <form class="subpanel" data-form="equipos-auto">
+          <div class="card-title">O armarlos al azar</div>
+          <div class="field"><label for="eqTam">Estudiantes por equipo</label><input type="number" id="eqTam" name="tam" min="2" max="8" value="4" style="max-width:120px;"></div>
+          <button type="submit" class="btn btn-secondary btn-sm">Repartir a los ${libres.length} estudiantes sin equipo</button>
+        </form>` : ''}
+      ${editableEquipos && !libres.length && exp.grupo.estudiantes ? '<p class="msg-ok">Todos los estudiantes del grupo tienen equipo.</p>' : ''}
+    </div>
+    ${gestiona && (exp.estado === 'BORRADOR' || exp.estado === 'PREPARADA') ? `<div class="card">
+      <div class="card-title">Iniciar el ciclo</div>
+      <p class="paso-ayuda">Al iniciar, la experiencia entra en <b>Idear</b> y los estudiantes reciben un aviso.</p>
+      <div class="acciones"><button type="button" class="btn btn-primary" data-accion="iniciar" ${exp.equipos.length ? '' : 'disabled'}>Iniciar en Idear →</button>
+      <button type="button" class="btn btn-secondary" data-accion="eliminar-exp">Eliminar experiencia</button></div>
+    </div>` : ''}`;
+}
+
+// ============================================================
+// EQUIPO (estudiante: trabajar · docente: acompañar)
+// ============================================================
+function tareaHtml(t, editable) {
+  const vencida = t.estado !== 'HECHA' && new Date(t.fechaLimite) < new Date();
+  return `<div class="tarea ${vencida ? 'vencida' : ''} ${t.estado === 'HECHA' ? 'hecha' : ''}">
+    <div class="tarea-main">
+      <div class="list-row-title">${esc(t.titulo)}</div>
+      <div class="list-row-sub">${esc(t.responsable?.nombre)} · <span class="tarea-fecha">${vencida ? 'venció ' : 'para el '}${fecha(t.fechaLimite)}</span>${t.entregable ? ` · ${esc(t.entregable)}` : ''}</div>
+    </div>
+    ${badge(etq('prioridad', t.prioridad), BADGE_PRIO[t.prioridad])}
+    ${editable ? `<label class="sr-only" for="est-${t.id}">Estado de ${esc(t.titulo)}</label><select id="est-${t.id}" class="select-sm" data-cambio="estado-tarea" data-id="${t.id}">${Object.keys(ETQ.estadoTarea).map((k) => `<option value="${k}" ${t.estado === k ? 'selected' : ''}>${ETQ.estadoTarea[k]}</option>`).join('')}</select>` : badge(etq('estadoTarea', t.estado), t.estado === 'HECHA' ? 'ok' : t.estado === 'BLOQUEADA' ? 'danger' : 'neutral')}
+  </div>`;
+}
+
+function grafoHtml(e) {
+  const g = e.grafo;
+  if (!g && !e.grafoImagenUrl) return '<p class="field-hint">Sin grafo todavía.</p>';
+  return `${g ? `<div class="chips">${(g.conceptos || []).map((c) => `<span class="chip chip-estatico">${esc(c)}</span>`).join('')}</div>
+    <ul class="relaciones">${(g.relaciones || []).map((r) => `<li><b>${esc(r.desde)}</b> <span class="flecha">— ${esc(r.tipo || 'se relaciona con')} →</span> <b>${esc(r.hacia)}</b></li>`).join('')}</ul>` : ''}
+    ${e.grafoImagenUrl ? `<a href="${esc(archivoUrl(e.grafoImagenUrl))}" target="_blank" rel="noopener"><img class="foto" src="${esc(archivoUrl(e.grafoImagenUrl))}" alt="Foto del grafo del equipo"></a>` : ''}`;
+}
+
+function adjuntoHtml(url) {
+  if (!url) return '';
+  const u = esc(archivoUrl(url));
+  if (/\.(jpe?g|png|webp|heic)$/i.test(url)) return `<a href="${u}" target="_blank" rel="noopener"><img class="foto" src="${u}" alt="Archivo adjunto"></a>`;
+  if (/\.(mp3|m4a|wav|ogg|webm)$/i.test(url)) return `<audio controls src="${u}"></audio>`;
+  return `<a href="${u}" target="_blank" rel="noopener">Ver archivo adjunto</a>`;
+}
+
+function bitacoraEntradaHtml(b, gestiona) {
+  const preguntas = Object.fromEntries((state.marco?.fases || []).flatMap((f) => f.preguntasBitacora.map((q) => [q.clave, q.texto])));
+  const r = b.respuestas || {};
+  return `<div class="entrada">
+    <div class="list-row-sub">${esc(b.autor?.nombre)} · ${NOMBRE_FASE[b.fase]} · ${fechaLarga(b.createdAt)}${b.esPausa ? ' · pausa metacognitiva' : ''}${b.alcance === 'INDIVIDUAL' ? ' · personal' : ''}</div>
+    ${b.esPausa ? `<p><b>${esc(r.pregunta || 'Pausa')}</b><br>${esc(r.pausa)}</p>` : Object.entries(r).map(([k, v]) => `<p><b>${esc(preguntas[k] || k)}</b><br>${esc(v)}</p>`).join('')}
+    ${adjuntoHtml(b.archivoUrl)}
+    ${b.retroalimentacion ? `<p class="retro">💬 ${esc(b.retroalimentacion)}</p>` : gestiona ? `<form class="form-inline" data-form="retro-bitacora" data-id="${b.id}"><label class="sr-only" for="rb-${b.id}">Comentario</label><input type="text" id="rb-${b.id}" name="texto" placeholder="Comentario para el equipo" required minlength="2"><button type="submit" class="btn btn-secondary btn-sm">Comentar</button></form>` : ''}
+  </div>`;
+}
+
+function pEquipo() {
+  const d = state.cache.equipo;
+  const esEst = state.role === 'estudiante';
+  if (!d) {
+    return esEst
+      ? selectorExp() + emptyState(state.expEstudiante ? 'Todavía no perteneces a un equipo.' : 'No tienes una experiencia en curso.', 'Tu docente arma los equipos al preparar la experiencia.')
+      : emptyState('No se encontró el equipo.');
+  }
+  const { equipo: e, diagnostico } = d;
+  const x = e.experiencia;
+  const enCurso = x.estado === 'EN_CURSO';
+  const fase = x.faseActual;
+  const iFase = FASES.indexOf(fase);
+  const trabaja = enCurso && (esEst || state.role === 'docente' || state.role === 'coordinador');
+  const docente = !esEst && state.role !== 'directivo';
+  const planEditable = trabaja && esEst && e.estadoPlan !== 'PROPUESTO';
+  const pendientesSugeridos = (x.microentregablesSugeridos || []).filter((m) => !e.tareas.some((t) => t.titulo.toLowerCase() === m.toLowerCase()));
+  const roles = x.rolesColaborativos || [];
+
+  const seccionPlan = `
+    <div class="card section-gap" id="plan">
+      <div class="page-head-row"><div class="card-title">Plan de acción</div>${badge(etq('estadoPlan', e.estadoPlan), BADGE_PLAN[e.estadoPlan])}</div>
+      ${e.comentarioPlan ? `<p class="retro">💬 ${esc(e.comentarioPlan)}</p>` : ''}
+      ${diagnostico ? `<div class="${diagnostico.listo ? 'msg-ok' : 'msg-aviso'}">
+        ${diagnostico.listo ? '✓ El plan está completo.' : '<b>Le falta al plan:</b>'}
+        ${diagnostico.problemas.length ? `<ul>${diagnostico.problemas.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
+        ${diagnostico.sugerencias.length ? `<p style="margin-top:6px;"><b>Sugerencias:</b></p><ul>${diagnostico.sugerencias.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
+        <p class="carga">Tareas por integrante: ${diagnostico.cargaPorIntegrante.map((c) => `${esc(c.nombre.split(' ')[0])} <b>${c.tareas}</b>`).join(' · ')}</p>
       </div>` : ''}
-      <div id="crearUsuarioError" class="msg-error" role="alert" hidden></div>
-      <div style="display:flex; gap:8px;">
-        <button class="btn btn-primary" id="btnCrearUsuario" data-rol="${rol}">Crear ${etiqueta}</button>
-        <button class="btn btn-secondary" id="btnCancelarCrear">Cancelar</button>
-      </div>
-    </div>
-  `;
-}
-
-function screenDocentes(){
-  const docentes = state.cache.docentes?.items || [];
-  return `
-    <div class="page-head" style="display:flex; justify-content:space-between; align-items:flex-start;">
-      <div><h1>Docentes</h1><p>Docentes vinculados a la implementación.</p></div>
-      ${!state._crear.docente ? `<button class="btn btn-primary" id="btnMostrarCrearDocente">+ Nuevo docente</button>` : ''}
-    </div>
-    ${state._crear.docente ? formularioCrearUsuario('DOCENTE') : ''}
-    ${avisoPasswordGenerada()}
-    <div class="card">
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla (desliza para ver más)"><table class="data-table">
-        <thead><tr><th>Docente</th><th>Correo</th><th>Estado</th></tr></thead>
-        <tbody>${docentes.map(d=>`<tr><td style="font-weight:600;">${esc(d.nombre)}</td><td>${esc(d.email)}</td><td><span class="badge ${d.activo?'badge-ok':'badge-neutral'}"><span class="badge-dot-icon"></span>${d.activo?'Activo':'Inactivo'}</span></td></tr>`).join('') || '<tr><td colspan="3">Sin docentes registrados.</td></tr>'}</tbody>
-      </table></div>
-    </div>
-  `;
-}
-
-function screenEstudiantes(){
-  const d = state.cache.estudiantes;
-  return `
-    <div class="page-head" style="display:flex; justify-content:space-between; align-items:flex-start;">
-      <div><h1>Estudiantes</h1><p>La información individual de estudiantes está protegida; esta vista muestra datos agregados.</p></div>
-      ${!state._crear.estudiante ? `<button class="btn btn-primary" id="btnMostrarCrearEstudiante">+ Nuevo estudiante</button>` : ''}
-    </div>
-    ${state._crear.estudiante ? formularioCrearUsuario('ESTUDIANTE', d?.grupos) : ''}
-    ${avisoPasswordGenerada()}
-    <div class="grid grid-3">
-      <div class="stat-card"><div class="stat-label">Total estudiantes</div><div class="stat-value">${d?.total ?? 0}</div></div>
-      <div class="stat-card"><div class="stat-label">Grupos activos</div><div class="stat-value">${d?.grupos?.length ?? 0}</div></div>
-    </div>
-  `;
-}
-
-function screenGrupos(){
-  const grupos = state.cache.grupos || [];
-  if(!grupos.length) return `<div class="page-head"><h1>Grupos</h1></div>${emptyState('No hay grupos configurados todavía.')}`;
-  return `
-    <div class="page-head"><h1>Grupos</h1><p>Grupos participantes en la implementación.</p></div>
-    <div class="grid grid-3">
-      ${grupos.map(g=>`
-        <div class="card">
-          <div class="card-title">Grupo ${esc(g.nombre)}</div>
-          <div class="stat-sub" style="margin-bottom:10px;">${g._count?.estudiantes ?? 0} estudiantes · ${g._count?.actividades ?? 0} actividades</div>
-          ${(g.docentes||[]).map(dg=>`<div style="font-size:12px;">Docente: <b>${esc(dg.docente.nombre)}</b></div>`).join('')}
-        </div>
-      `).join('')}
-    </div>
-  `;
-}
-
-// ============================================================
-// PANTALLA: INDICADORES
-// ============================================================
-function screenIndicadores(){
-  const tabs = ['INSTITUCIONAL','DOCENTE','ESTUDIANTIL'];
-  const tabLabel = { INSTITUCIONAL:'Institucional', DOCENTE:'Docente', ESTUDIANTIL:'Estudiantil' };
-  const indicadores = state.cache.indicadores || [];
-  const cuantitativos = indicadores.filter(i=>i.tipo==='CUANTITATIVO');
-  const cualitativos = indicadores.filter(i=>i.tipo==='CUALITATIVO');
-
-  return `
-    <div class="page-head"><h1>Sistema de indicadores</h1><p>Los indicadores cuantitativos y cualitativos permanecen separados por nivel: institucional, docente y estudiantil.</p></div>
-    <div class="tabs" role="group" aria-label="Nivel de los indicadores">${tabs.map(t=>`<button type="button" class="tab ${state._indTab===t?'active':''}" aria-pressed="${state._indTab===t}" data-indtab="${t}">${tabLabel[t]}</button>`).join('')}</div>
-    <div class="grid grid-2">
-      <div class="card">
-        <div class="card-title">Cuantitativos</div>
-        ${cuantitativos.length ? cuantitativos.map(i=>`
-          <div class="ind-row">
-            <div class="ind-top"><span class="ind-name">${esc(i.nombre)}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b> / meta ${fmtVal(i.meta, i.unidad)}</span></div>
-            ${i.meta!=null && i.valorActual!=null ? `<div class="progress-track"><div class="progress-fill" style="width:${Math.min(100,(i.valorActual/i.meta)*100)}%; background:${i.valorActual>=i.meta?'linear-gradient(90deg, var(--moss-500), var(--growth-500))':'linear-gradient(90deg, var(--clay-500), var(--amber-500))'}"></div></div>` : ''}
-            <div class="stat-sub" style="margin-top:5px;">Fuente: ${etiqueta('fuente', i.fuente)}</div>
+      ${e.tareas.length ? e.tareas.map((t) => tareaHtml(t, trabaja && (esEst || docente))).join('') : '<p class="field-hint">Sin tareas todavía.</p>'}
+      ${trabaja && esEst && iFase >= 1 ? `
+        <form class="subpanel" data-form="tarea">
+          <div class="card-title">Nueva tarea (micro-entregable)</div>
+          ${pendientesSugeridos.length ? `<p class="field-hint">Sugeridos por el docente:</p><div class="chips">${pendientesSugeridos.map((m) => `<button type="button" class="chip" data-accion="chip" data-destino="taTitulo" data-texto="${esc(m)}">+ ${esc(m)}</button>`).join('')}</div>` : ''}
+          <div class="field" style="margin-top:10px;"><label for="taTitulo">¿Qué hay que entregar? <span class="req">*</span></label><input type="text" id="taTitulo" name="titulo" required minlength="3" maxlength="200"></div>
+          <div class="grid grid-2">
+            <div class="field"><label for="taResp">Responsable (una persona) <span class="req">*</span></label><select id="taResp" name="responsableId" required><option value="">Elige</option>${e.miembros.map((m) => `<option value="${m.estudianteId}">${esc(m.estudiante.nombre)}</option>`).join('')}</select></div>
+            <div class="field"><label for="taFecha">Fecha límite <span class="req">*</span></label><input type="date" id="taFecha" name="fechaLimite" required max="${isoDia(x.fechaFin)}"></div>
           </div>
-        `).join('') : '<p style="font-size:12.5px;color:var(--ink-600);">Sin indicadores cuantitativos en este nivel.</p>'}
-      </div>
-      <div class="card">
-        <div class="card-title">Cualitativos</div>
-        ${cualitativos.length ? cualitativos.map(i=>`
-          <div class="ind-row"><div class="ind-top"><span class="ind-name">${esc(i.nombre)}</span></div><div class="stat-sub">Fuente: ${etiqueta('fuente', i.fuente)}</div></div>
-        `).join('') : '<p style="font-size:12.5px;color:var(--ink-600);">Sin indicadores cualitativos en este nivel.</p>'}
-      </div>
-    </div>
-  `;
-}
-
-function screenEvaluacion(){
-  const indicadores = state.cache.evaluacion || [];
-  const niveles = [['INSTITUCIONAL','Institucional'], ['DOCENTE','Docente'], ['ESTUDIANTIL','Estudiantil']];
-  return `
-    <div class="page-head"><h1>Evaluación</h1><p>Línea base, meta y resultado actual por nivel. Nunca se sustituye un dato faltante por cero.</p></div>
-    ${niveles.map(([key,label])=>{
-      const items = indicadores.filter(i=>i.nivel===key);
-      return `
-      <div class="card section-gap">
-        <div class="card-title">${label}</div>
-        <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla (desliza para ver más)"><table class="data-table">
-          <thead><tr><th>Indicador</th><th>Línea base</th><th>Meta</th><th>Resultado actual</th></tr></thead>
-          <tbody>
-            ${items.length ? items.map(i=>`
-              <tr>
-                <td style="font-weight:600;">${esc(i.nombre)}</td>
-                <td>${fmtVal(i.lineaBase, i.unidad)}</td>
-                <td>${fmtVal(i.meta, i.unidad)}</td>
-                <td>${fmtVal(i.resultadoActual, i.unidad)}</td>
-              </tr>
-            `).join('') : '<tr><td colspan="4">Sin indicadores en este nivel.</td></tr>'}
-          </tbody>
-        </table></div>
-      </div>`;
-    }).join('')}
-  `;
-}
-
-// ============================================================
-// PANTALLA: EVIDENCIAS
-// ============================================================
-function screenEvidencias(){
-  const evidencias = state.cache.evidencias || [];
-  const estadoBadge = (e)=>({VALIDADA:'badge-ok', EN_REVISION:'badge-info', PENDIENTE:'badge-warn', REQUIERE_CORRECCION:'badge-danger'}[e] || 'badge-neutral');
-  if(!evidencias.length) return `<div class="page-head"><h1>${state.screen==='mis-evidencias'?'Mis evidencias':'Evidencias'}</h1></div>${emptyState(state.screen==='mis-evidencias' ? 'Todavía no has entregado evidencias.' : 'No hay evidencias registradas todavía.', state.role==='docente' ? 'Las evidencias se registran al cerrar cada clase en "Mi clase de hoy".' : '')}`;
-  return `
-    <div class="page-head"><h1>${state.screen==='mis-evidencias'?'Mis evidencias':'Evidencias'}</h1><p>${state.screen==='mis-evidencias' ? 'Lo que has entregado y en qué estado está.' : state.role==='directivo' ? 'Vista de solo lectura de las evidencias del proyecto.' : 'Evidencias registradas por actividad y grupo, con su estado de revisión.'}</p></div>
-    <div class="card">
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla (desliza para ver más)"><table class="data-table">
-        <thead><tr><th>Tipo</th><th>Descripción</th><th>Actividad</th><th>Grupo</th><th>Fecha</th><th>Estado</th></tr></thead>
-        <tbody>
-          ${evidencias.map(e=>`
-            <tr>
-              <td>${etiqueta('tipoEvidencia', e.tipo)}</td>
-              <td class="td-descripcion">${e.descripcion ? esc(e.descripcion) : '<span class="stat-sub">Sin descripción</span>'}${e.archivoUrl ? ` <a href="${esc(archivoUrl(e.archivoUrl))}" target="_blank" rel="noopener">Ver archivo</a>` : ''}</td>
-              <td>${esc(e.actividad?.nombre ?? '—')}</td>
-              <td>${esc(e.grupo?.nombre ?? '—')}</td>
-              <td>${formatDate(e.fecha)}</td>
-              <td><span class="badge ${estadoBadge(e.estado)}"><span class="badge-dot-icon"></span>${etiqueta('estadoEvidencia', e.estado)}</span></td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table></div>
-    </div>
-  `;
-}
-
-// ============================================================
-// PANTALLA: RIESGOS
-// ============================================================
-function screenRiesgos(){
-  const riesgos = state.cache.riesgos || [];
-  const nivelBadge = (n)=>({BAJO:'badge-ok', MEDIO:'badge-warn', ALTO:'badge-danger', CRITICO:'badge-danger'}[n] || 'badge-neutral');
-  if(!riesgos.length) return `<div class="page-head"><h1>Gestión de riesgos</h1></div>${emptyState('No hay riesgos registrados todavía.')}`;
-  return `
-    <div class="page-head"><h1>${state.role==='directivo'?'Alertas y riesgos':'Gestión de riesgos'}</h1><p>Riesgos identificados en el proyecto, con probabilidad, impacto y acciones preventivas.</p></div>
-    <div class="grid grid-3">
-      ${riesgos.map(r=>`
-        <div class="card">
-          <span class="badge ${nivelBadge(r.nivel)}"><span class="badge-dot-icon"></span>Riesgo ${etiqueta('nivelRiesgo', r.nivel).toLowerCase()}</span>
-          <h4 style="font-size:13.5px; font-weight:600; margin:10px 0 8px;">${esc(r.descripcion)}</h4>
-          <div class="stat-sub" style="margin-bottom:4px;">Probabilidad ${etiqueta('probImpacto', r.probabilidad)} · Impacto ${etiqueta('probImpacto', r.impacto)}</div>
-          <div class="stat-sub" style="margin-bottom:10px;">Responsable: ${esc(r.responsable?.nombre ?? '—')}</div>
-          ${r.accionPreventiva ? `<div style="font-size:12px; padding-top:10px; border-top:1px solid var(--line);"><b>Acción preventiva:</b> ${esc(r.accionPreventiva)}</div>` : ''}
-        </div>
-      `).join('')}
-    </div>
-  `;
-}
-
-// ============================================================
-// PANTALLA: ACCIONES DE MEJORA
-// ============================================================
-function screenAccionesMejora(){
-  const acciones = state.cache.acciones || [];
-  const estadoBadge = (e)=>({COMPLETADA:'badge-ok', VERIFICADA:'badge-ok', EN_EJECUCION:'badge-info', PROPUESTA:'badge-neutral', APROBADA:'badge-warn'}[e] || 'badge-neutral');
-  if(!acciones.length) return `<div class="page-head"><h1>Acciones de mejora</h1></div>${emptyState('No hay acciones de mejora registradas todavía.')}`;
-  return `
-    <div class="page-head"><h1>Acciones de mejora</h1><p>El ciclo de mejora continua: problema → evidencia → causa → acción → resultado.</p></div>
-    ${acciones.map(a=>`
-      <div class="card section-gap">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start;">
-          <h4 style="font-size:14px; font-weight:600; max-width:70%;">${esc(a.problema)}</h4>
-          <span class="badge ${estadoBadge(a.estado)}"><span class="badge-dot-icon"></span>${etiqueta('estadoAccion', a.estado)}</span>
-        </div>
-        <div class="hairline"></div>
-        <div class="grid grid-2">
-          <div><div class="card-title">Evidencia</div><p style="font-size:12.5px;">${esc(a.evidencia || '—')}</p></div>
-          <div><div class="card-title">Causa identificada</div><p style="font-size:12.5px;">${esc(a.causa || '—')}</p></div>
-          <div><div class="card-title">Acción</div><p style="font-size:12.5px;">${esc(a.accion)}</p></div>
-          <div><div class="card-title">Responsable</div><p style="font-size:12.5px;">${esc(a.responsable?.nombre ?? '—')}</p></div>
-        </div>
-        ${a.indicador ? `<div class="stat-sub" style="margin-top:10px;">Indicador relacionado: ${esc(a.indicador.nombre)}</div>` : ''}
-      </div>
-    `).join('')}
-  `;
-}
-
-// ============================================================
-// PANTALLA: REPORTES
-// ============================================================
-function screenReportes(){
-  const todos = [
-    ['Indicadores','indicadores','Valor actual y meta de cada indicador.'],
-    ['Evidencias','evidencias','Todas las evidencias con su actividad, grupo y estado.'],
-    ...(state.proyecto ? [['Riesgos','riesgos/'+state.proyecto.id,'Riesgos del proyecto con su nivel y responsable.']] : []),
-    ['Acciones de mejora','acciones-mejora','Problema, causa, acción y estado de cada mejora.'],
-  ];
-
-  return `
-    <div class="page-head"><h1>${state.role==='directivo'?'Descargar informes':'Reportes'}</h1><p>Cada botón descarga un archivo CSV que se abre con Excel o Google Sheets. Los formatos PDF y Excel llegarán más adelante.</p></div>
-    <div id="reportesError" class="msg-error" role="alert" hidden></div>
-    <div class="grid grid-3">
-      ${todos.map(([label,tipo,desc])=>`
-        <div class="card">
-          <h2 style="font-weight:600; font-size:15px; margin-bottom:6px;">${label}</h2>
-          <p class="stat-sub" style="margin-bottom:14px;">${desc}</p>
-          <button type="button" class="btn btn-secondary btn-block" data-reporte="${esc(tipo)}" data-archivo="reporte-${label.toLowerCase().replace(/ /g,'-')}.csv">⬇ Descargar ${label.toLowerCase()}</button>
-        </div>
-      `).join('')}
-    </div>
-  `;
-}
-
-// ============================================================
-// PANTALLA: VALIDACIÓN DE EXPERTOS
-// ============================================================
-function screenValidacionExpertos(){
-  const v = state.cache.validacion;
-  if(!v) return `<div class="page-head"><h1>Validación inicial del proyecto</h1></div>${emptyState('No se ha registrado una validación de expertos todavía.')}`;
-  return `
-    <div class="page-head"><h1>Validación inicial del proyecto</h1><p>Estos datos pertenecen a la etapa de validación previa del proyecto y no alimentan automáticamente los indicadores de impacto de la implementación.</p></div>
-    <div class="grid grid-4 section-gap">
-      <div class="stat-card"><div class="stat-label">Expertos</div><div class="stat-value">${v.numExpertos}</div></div>
-      <div class="stat-card"><div class="stat-label">Promedio (1-5)</div><div class="stat-value">${v.promedio}</div></div>
-      <div class="stat-card"><div class="stat-label">V de Aiken</div><div class="stat-value">${v.vAiken}</div></div>
-      <div class="stat-card"><div class="stat-label">Consenso</div><div class="stat-value">${v.consenso}%</div></div>
-    </div>
-    <div class="card">
-      <div class="card-title">Concepto final</div>
-      <div style="display:flex; align-items:center; gap:12px;">
-        <span class="badge badge-ok" style="font-size:13px; padding:8px 16px;"><span class="badge-dot-icon"></span>${esc(v.concepto)}</span>
-        <span class="stat-sub">Aprobación global: ${v.aprobacion}%</span>
-      </div>
-    </div>
-  `;
-}
-
-// ============================================================
-// PANTALLA: CONFIGURACIÓN
-// ============================================================
-function screenConfig(){
-  const p = state.cache.config;
-  if(!p) return `<div class="page-head"><h1>Configuración</h1></div>${emptyState('No hay un proyecto configurado todavía.')}`;
-  return `
-    <div class="page-head"><h1>Configuración</h1><p>Parámetros generales del proyecto (solo coordinación).</p></div>
-    <div class="grid grid-2">
-      <div class="card">
-        <div class="card-title">Datos del proyecto</div>
-        <div class="field"><label for="cfgNombre">Nombre del proyecto</label><input type="text" id="cfgNombre" value="${esc(p.nombre)}"></div>
-        <div class="field"><label for="cfgPoblacion">Población inicial</label><input type="text" id="cfgPoblacion" value="${esc(p.poblacionInicial)}"></div>
-        <div id="configError" class="msg-error" role="alert" hidden></div>
-        <div id="configOk" class="msg-ok" role="status" hidden></div>
-        <button type="button" class="btn btn-primary" id="btnGuardarConfig">Guardar cambios</button>
-      </div>
-      <div class="card">
-        <div class="card-title">Fases y actividades</div>
-        <p style="font-size:12.5px; color:var(--ink-600); margin-bottom:12px;">Consulta y ajusta las siete fases del proyecto.</p>
-        <button class="btn btn-secondary btn-block" onclick="goto('fases')">Ver fases →</button>
-      </div>
-    </div>
-  `;
-}
-
-// ============================================================
-// PANTALLA: BITÁCORA SMART
-// ============================================================
-function screenBitacoraSmart(){
-  const info = state.cache.bitacora || { datos:{} };
-  const b = info.datos || {};
-  const fields = [
-    ['objetivo','Mi objetivo', 'Ej: Hablar al menos una vez en cada clase.'],
-    ['medicion','¿Cómo sabré que lo logré?', 'Ej: Lo anoto al final de cada clase.'],
-    ['acciones','¿Qué voy a hacer para lograrlo?', 'Ej: Preparar una pregunta antes de la clase.'],
-    ['recursos','¿Qué necesito?', 'Ej: La guía del reto, ayuda de mi equipo.'],
-    ['dificultades','¿Qué se me dificultó?', ''],
-    ['aprendizajes','¿Qué aprendí?', ''],
-    ['ajustes','¿Qué voy a cambiar?', ''],
-    ['evidencia','¿Qué prueba tengo de mi avance?', 'Ej: Foto del prototipo, mis notas.'],
-  ];
-  return `
-    <div class="page-head"><h1>Mi bitácora SMART</h1><p>Escribe tu meta y cómo vas avanzando. Puedes completarla poco a poco: lo que guardes queda para la próxima vez.</p></div>
-    <div class="msg-aviso" role="note">
-      ${info.actividad
-        ? `Bitácora de la actividad <b>${esc(info.actividad.nombre)}</b>. ${info.editando
-            ? 'Estás <b>editando</b> la que ya guardaste: al guardar, lo que escribas <b>reemplaza</b> lo anterior.'
-            : 'Es una bitácora <b>nueva</b> para esta actividad.'}`
-        : 'No tienes una actividad en curso. Lo que guardes quedará como una bitácora general.'}
-    </div>
-    ${info.anterior && info.anterior.objetivo ? `<p class="field-hint" style="margin-bottom:14px;">Tu objetivo en la bitácora anterior fue: “${esc(info.anterior.objetivo)}”.</p>` : ''}
-    <div class="card">
-      <h2 class="card-title">Mi meta</h2>
-      ${fields.slice(0,4).map(([key,label,ph])=>`
-        <div class="field">
-          <label for="bit_${key}">${label}</label>
-          <textarea id="bit_${key}" placeholder="${ph}">${esc(b[key] || '')}</textarea>
-        </div>
-      `).join('')}
-      <h2 class="card-title" style="margin-top:22px;">Cómo me fue</h2>
-      ${fields.slice(4).map(([key,label,ph])=>`
-        <div class="field">
-          <label for="bit_${key}">${label}</label>
-          <textarea id="bit_${key}" placeholder="${ph}">${esc(b[key] || '')}</textarea>
-        </div>
-      `).join('')}
-      <div id="bitacoraError" class="msg-error" role="alert" hidden></div>
-      <div id="bitacoraOk" class="msg-ok" role="status" hidden></div>
-      <button type="button" class="btn btn-primary btn-block-mobile" id="btnGuardarBitacora">Guardar bitácora</button>
-    </div>
-  `;
-}
-
-function screenBitacoraDocenteVista(){
-  const d = state.cache.bitacoraDocente;
-  if(!d) return `<div class="page-head"><h1>Bitácoras de estudiantes</h1></div>${emptyState('No tienes grupos asignados todavía.', 'Pide a la coordinación que te asigne tus grupos.')}`;
-  return `
-    <div class="page-head"><h1>Bitácoras de estudiantes</h1><p>Quién ha actualizado su bitácora SMART y cuándo. Los marcados "Sin registro" aún no la han empezado.</p></div>
-    ${d.map(({grupo, resumen})=>{
-      const sinRegistro = resumen.filter(r=>!r.tieneRegistro).length;
-      return `
-    <div class="card section-gap">
-      <h2 class="card-title">Grupo ${esc(grupo.nombre)} · ${resumen.length - sinRegistro} de ${resumen.length} con bitácora</h2>
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla (desliza para ver más)"><table class="data-table">
-        <thead><tr><th>Estudiante</th><th>Última actualización</th><th>Estado</th></tr></thead>
-        <tbody>
-          ${resumen.map(r=>`
-            <tr>
-              <td>${esc(r.nombre)}</td>
-              <td>${r.ultimaActualizacion ? formatDate(r.ultimaActualizacion) : '—'}</td>
-              <td><span class="badge ${r.tieneRegistro?'badge-ok':'badge-warn'}"><span class="badge-dot-icon"></span>${r.tieneRegistro?'Actualizada':'Sin registro'}</span></td>
-            </tr>
-          `).join('') || '<tr><td colspan="3">Este grupo aún no tiene estudiantes.</td></tr>'}
-        </tbody>
-      </table></div>
+          <fieldset class="field"><legend class="field-label">Prioridad <span class="req">*</span></legend>${opcionesRadio('prioridad', [['ALTA', 'Alta: no puede faltar'], ['MEDIA', 'Media'], ['BAJA', 'Baja: si hay tiempo']])}</fieldset>
+          <div class="field"><label for="taRec">Recursos</label><input type="text" id="taRec" name="recursos" maxlength="500"></div>
+          <div class="msg-error" data-error hidden role="alert"></div>
+          <button type="submit" class="btn btn-primary btn-sm">Agregar tarea</button>
+        </form>` : ''}
+      ${trabaja && esEst && fase === 'PLANIFICAR' && (e.estadoPlan === 'BORRADOR' || e.estadoPlan === 'REQUIERE_AJUSTES') ? `<div class="acciones" style="margin-top:12px;"><button type="button" class="btn btn-primary" data-accion="proponer-plan" ${diagnostico && !diagnostico.listo ? 'aria-describedby="plan"' : ''}>Enviar plan al docente</button></div>` : ''}
+      ${docente && enCurso && e.estadoPlan === 'PROPUESTO' ? `<form class="subpanel" data-form="revisar-plan">
+          <div class="card-title">Revisar el plan</div>
+          <div class="field"><label for="rpCom">Comentario para el equipo</label><textarea id="rpCom" name="comentario" placeholder="Ej: buen reparto; adelanten la primera prueba."></textarea></div>
+          <div class="acciones"><button type="submit" class="btn btn-primary" value="si">✓ Aprobar plan</button><button type="submit" class="btn btn-secondary" value="no">Pedir ajustes</button></div>
+        </form>` : ''}
     </div>`;
-    }).join('')}
-  `;
-}
 
-function screenRetroalimentacion(){
-  const r = state.cache.retro;
-  return `
-    <div class="page-head"><h1>Comentarios recibidos</h1><p>Estado de tu última evidencia revisada por tu docente.</p></div>
-    <div class="card">
-      ${r ? `
-      <div class="assistant-box">
-        <div class="assistant-label">✎ Tu evidencia: ${etiqueta('tipoEvidencia', r.tipo)} · ${formatDate(r.fecha)}</div>
-        <div class="assistant-msg"><b>Estado: ${etiqueta('estadoEvidencia', r.estado)}.</b> ${esc(r.descripcion || 'Sin comentario adicional.')}</div>
-      </div>` : emptyState('Aún no tienes evidencias revisadas.', 'Cuando tu docente revise una evidencia tuya, verás aquí si fue aprobada o si debes corregir algo.', ['Ver mis evidencias','mis-evidencias'])}
+  const seccionRoles = `
+    <div class="card section-gap">
+      <div class="card-title">Integrantes y roles</div>
+      ${planEditable && iFase <= 1 ? `<form data-form="roles">
+          ${e.miembros.map((m) => `<div class="field fila-rol"><label for="rol-${m.estudianteId}">${esc(m.estudiante.nombre)}</label>
+            <select id="rol-${m.estudianteId}" name="${m.estudianteId}"><option value="">Sin rol</option>${roles.map((r) => `<option ${m.rol === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></div>`).join('')}
+          <button type="submit" class="btn btn-secondary btn-sm">Guardar roles</button></form>`
+        : e.miembros.map((m) => `<div class="list-row"><div class="list-row-main"><div><div class="list-row-title">${esc(m.estudiante.nombre)}</div><div class="list-row-sub">${esc(m.rol || 'Sin rol')}</div></div></div>
+            ${docente ? `<button type="button" class="btn-link" data-accion="ir" data-pantalla="ficha" data-exp="${x.id}" data-est="${m.estudianteId}">Ficha</button>` : ''}</div>`).join('')}
+    </div>`;
+
+  const seccionAcuerdos = `
+    <div class="card section-gap">
+      <div class="card-title">Acuerdos</div>
+      ${e.acuerdos.length ? e.acuerdos.map((a) => `<div class="list-row"><div><div class="list-row-sub">${etq('tipoAcuerdo', a.tipo)}</div>${esc(a.texto)}</div>${planEditable ? `<button type="button" class="btn-link" data-accion="eliminar-acuerdo" data-id="${a.id}" aria-label="Quitar acuerdo">Quitar</button>` : ''}</div>`).join('') : '<p class="field-hint">Sin acuerdos todavía.</p>'}
+      ${planEditable ? `<form class="subpanel" data-form="acuerdo">
+        <fieldset class="field"><legend class="field-label">Tipo</legend>${opcionesRadio('tipo', [['TRABAJO', 'De trabajo'], ['CONVIVENCIA', 'De convivencia']], 'TRABAJO')}</fieldset>
+        <div class="field"><label for="acTexto">Acuerdo</label><input type="text" id="acTexto" name="texto" required minlength="3" maxlength="500" placeholder="Ej: avisamos en la bitácora si no alcanzamos una tarea"></div>
+        <button type="submit" class="btn btn-secondary btn-sm">Agregar acuerdo</button></form>` : ''}
+    </div>`;
+
+  const g = e.grafo || { conceptos: [], relaciones: [] };
+  const seccionGrafo = `
+    <div class="card section-gap">
+      <div class="card-title">Grafo de conceptos</div>
+      ${grafoHtml(e)}
+      ${trabaja && esEst ? `<details class="subpanel"><summary>Editar grafo</summary>
+        <form data-form="grafo" style="margin-top:10px;">
+          <div class="field"><label for="grConc">Conceptos (uno por línea)</label><textarea id="grConc" name="conceptos">${esc((g.conceptos || []).join('\n'))}</textarea></div>
+          <div class="field"><label for="grRel">Relaciones (una por línea: Concepto A -> Concepto B : cómo se relacionan)</label><textarea id="grRel" name="relaciones">${esc((g.relaciones || []).map((r) => `${r.desde} -> ${r.hacia}${r.tipo ? ` : ${r.tipo}` : ''}`).join('\n'))}</textarea></div>
+          <div class="field"><label for="grFoto">O sube una foto del grafo hecho en papel</label><input type="file" id="grFoto" name="foto" accept="image/*"></div>
+          <div class="msg-error" data-error hidden role="alert"></div>
+          <button type="submit" class="btn btn-secondary btn-sm">Guardar grafo</button>
+        </form></details>` : ''}
+    </div>`;
+
+  const seccionEvidencias = `
+    <div class="card section-gap">
+      <div class="card-title">Hallazgos y evidencias</div>
+      ${e.evidencias.length ? e.evidencias.map((v) => `<div class="entrada">
+        <div class="page-head-row"><div class="list-row-sub">${etq('tipoEvidencia', v.tipo)} · ${esc(v.responsable.nombre)} · ${NOMBRE_FASE[v.fase]} · ${fecha(v.createdAt)}</div>${badge(etq('estadoEvidencia', v.estado), BADGE_EVID[v.estado])}</div>
+        <p>${esc(v.descripcion)}</p>
+        ${v.fuentes ? `<p class="list-row-sub">Fuentes: ${esc(v.fuentes)} ${v.fuentesVerificadas ? '✓ verificadas' : '(sin verificar)'}</p>` : ''}
+        ${adjuntoHtml(v.archivoUrl)}
+        ${v.retroalimentacion ? `<p class="retro">💬 ${esc(v.retroalimentacion)}</p>` : ''}
+        ${docente && enCurso && v.estado === 'REGISTRADA' ? `<form class="form-inline" data-form="retro-evidencia" data-id="${v.id}"><label class="sr-only" for="re-${v.id}">Retroalimentación</label><input type="text" id="re-${v.id}" name="retroalimentacion" placeholder="Retroalimentación"><button type="submit" class="btn btn-secondary btn-sm" value="REVISADA">✓ Revisada</button><button type="submit" class="btn btn-secondary btn-sm" value="REQUIERE_AJUSTE">Pedir ajuste</button></form>` : ''}
+      </div>`).join('') : '<p class="field-hint">Todavía no hay evidencias.</p>'}
+      ${trabaja && esEst ? `<details class="subpanel" ${e.evidencias.length ? '' : 'open'}><summary>Registrar hallazgo o evidencia</summary>
+        <form data-form="evidencia" style="margin-top:10px;">
+          <fieldset class="field"><legend class="field-label">Tipo</legend>${opcionesRadio('tipo', [['HALLAZGO', 'Hallazgo'], ['AVANCE', 'Avance'], ['PRODUCTO_FINAL', 'Producto final']], 'HALLAZGO')}</fieldset>
+          <div class="field"><label for="evDesc">¿Qué encontraron o produjeron? <span class="req">*</span></label><textarea id="evDesc" name="descripcion" required minlength="3"></textarea></div>
+          <div class="field"><label for="evTarea">Tarea relacionada</label><select id="evTarea" name="tareaId"><option value="">Ninguna</option>${e.tareas.map((t) => `<option value="${t.id}">${esc(t.titulo)}</option>`).join('')}</select></div>
+          <div class="field"><label for="evArchivo">Foto, video, audio o documento</label><input type="file" id="evArchivo" name="archivo" accept="image/*,video/*,audio/*,application/pdf,.doc,.docx"></div>
+          <div class="field"><label for="evFuentes">Fuentes consultadas</label><input type="text" id="evFuentes" name="fuentes" placeholder="¿De dónde sale la información?"></div>
+          <label class="check"><input type="checkbox" name="fuentesVerificadas"> Verificamos las fuentes (quién publica, cuándo, y la contrastamos con otra)</label>
+          <div class="msg-error" data-error hidden role="alert"></div>
+          <button type="submit" class="btn btn-primary btn-sm" style="margin-top:10px;">Guardar evidencia</button>
+        </form></details>` : ''}
+    </div>`;
+
+  const seccionBitacora = `
+    <div class="card section-gap">
+      <div class="page-head-row"><div class="card-title">Bitácora del equipo</div>${esEst && enCurso ? '<button type="button" class="btn btn-secondary btn-sm" data-accion="ir" data-pantalla="bitacora">Escribir</button>' : ''}</div>
+      ${e.bitacoras.length ? e.bitacoras.slice(0, 8).map((b) => bitacoraEntradaHtml(b, docente && enCurso)).join('') : '<p class="field-hint">Sin entradas todavía.</p>'}
+    </div>`;
+
+  const seccionSeguimiento = `
+    <div class="card section-gap">
+      <div class="card-title">${docente ? 'Seguimiento docente' : 'Retroalimentación del docente'}</div>
+      ${docente && enCurso ? `<form class="subpanel" data-form="seguimiento">
+        <fieldset class="field"><legend class="field-label">¿Cómo ves al equipo hoy?</legend>${opcionesRadio('avance', [['VERDE', '🟢 Avanza bien'], ['AMARILLO', '🟡 Necesita apoyo'], ['ROJO', '🔴 Está detenido']])}</fieldset>
+        <div class="field"><label for="sgObs">Nota interna (solo tú la ves)</label><input type="text" id="sgObs" name="observacion"></div>
+        <div class="chips">${['Van muy bien: registren cada prueba.', 'Repartan mejor las tareas.', 'Revisen la fecha de su próximo entregable.', 'Verifiquen las fuentes antes de usarlas.'].map((q) => `<button type="button" class="chip" data-accion="chip" data-destino="sgRetro" data-texto="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+        <div class="field" style="margin-top:8px;"><label for="sgRetro">Retroalimentación para el equipo</label><textarea id="sgRetro" name="retroalimentacion"></textarea></div>
+        <div class="msg-error" data-error hidden role="alert"></div>
+        <button type="submit" class="btn btn-primary btn-sm">Guardar y enviar</button></form>` : ''}
+      ${e.seguimientos.length ? e.seguimientos.map((s) => `<div class="entrada"><div class="list-row-sub">${dotSem(s.avance)} ${NOMBRE_FASE[s.fase]} · ${fechaLarga(s.createdAt)}</div>
+        ${s.retroalimentacion ? `<p>💬 ${esc(s.retroalimentacion)}</p>` : ''}${docente && s.observacion ? `<p class="list-row-sub">Nota: ${esc(s.observacion)}</p>` : ''}</div>`).join('') : '<p class="field-hint">Sin registros todavía.</p>'}
+    </div>`;
+
+  const seccionRevisar = iFase >= 3 ? `
+    <div class="card section-gap">
+      <div class="card-title">Ajustes${fase === 'REVISAR' ? ' (Revisar)' : ''}</div>
+      ${e.ajustes.length ? e.ajustes.map((a) => `<div class="entrada"><div class="list-row-sub">${esc(a.autor.nombre)} · ${fecha(a.createdAt)}</div><p>${esc(a.descripcion)}</p>${a.motivo ? `<p class="list-row-sub">Por qué: ${esc(a.motivo)}</p>` : ''}</div>`).join('') : '<p class="field-hint">Sin ajustes.</p>'}
+      ${trabaja && esEst && fase === 'REVISAR' ? `<form class="subpanel" data-form="ajuste">
+        <p class="paso-ayuda">Comparen lo logrado con la meta y los acuerdos. ¿Qué cambiarían?</p>
+        <div class="field"><label for="ajDesc">Ajuste</label><input type="text" id="ajDesc" name="descripcion" required minlength="3"></div>
+        <div class="field"><label for="ajMot">¿Por qué?</label><input type="text" id="ajMot" name="motivo"></div>
+        <button type="submit" class="btn btn-secondary btn-sm">Registrar ajuste</button></form>` : ''}
+    </div>` : '';
+
+  const seccionSintesis = iFase >= 4 || e.sintesis ? `
+    <div class="card section-gap">
+      <div class="card-title">Síntesis conceptual</div>
+      ${trabaja && esEst && fase === 'CONSOLIDAR' ? `<form data-form="sintesis"><div class="field"><label for="siTexto" class="sr-only">Síntesis</label><textarea id="siTexto" name="sintesis" required minlength="3" placeholder="¿Qué conceptos clave aprendimos y cómo se relacionan con el reto?">${esc(e.sintesis)}</textarea></div><button type="submit" class="btn btn-primary btn-sm">Guardar síntesis</button></form>` : `<p>${esc(e.sintesis || 'Pendiente.')}</p>`}
+    </div>` : '';
+
+  return `${esEst ? selectorExp() : ''}
+    <div class="page-head">
+      ${!esEst ? `<button type="button" class="btn-link" data-accion="ir" data-pantalla="experiencia" data-id="${x.id}">← ${esc(x.titulo)}</button>` : ''}
+      <div class="page-head-row"><h1>${esc(e.nombre)}</h1>${fase ? badge(`Fase ${NOMBRE_FASE[fase]}`, 'info') : ''}</div>
+      <p class="reto">${esc(x.retoPregunta)}</p>
     </div>
-  `;
+    ${cicloHtml(x)}
+    ${fase === 'PLANIFICAR' || e.estadoPlan !== 'APROBADO' ? seccionRoles + seccionAcuerdos + seccionGrafo + seccionPlan : seccionPlan + seccionEvidencias + seccionSeguimiento + seccionBitacora + seccionRevisar + seccionSintesis + seccionRoles + seccionAcuerdos + seccionGrafo}
+    ${fase === 'PLANIFICAR' || e.estadoPlan !== 'APROBADO' ? seccionSeguimiento : ''}`;
 }
 
-function screenNotificaciones(){
+// ============================================================
+// FICHA INDIVIDUAL (docente) + valoración docente
+// ============================================================
+function radarHtml(radar) {
+  if (!radar || !radar.dimensiones.length) return '<p class="field-hint">Sin radar registrado.</p>';
+  return `<div class="barras-radar">${radar.dimensiones.map((d) => {
+    const i = radar.inicial[d.id], f = radar.final[d.id];
+    return `<div class="dim">${esc(d.nombre)}</div><div>
+      <div class="barra" title="Inicial ${nota(i)}"><i style="width:${i ? (i / 5) * 100 : 0}%"></i></div>
+      <div class="barra" title="Final ${nota(f)}"><i class="final" style="width:${f ? (f / 5) * 100 : 0}%"></i></div></div>`;
+  }).join('')}</div><p class="field-hint"><span class="ley inicial"></span> Inicial (Idear) <span class="ley final"></span> Final (Consolidar)</p>`;
+}
+
+function formValoracion(rubrica, extra) {
+  return `<form class="subpanel" data-form="valorar" data-rubrica="${rubrica.id}" ${Object.entries(extra).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ')}>
+    ${(rubrica.criterios || []).map((c) => `<fieldset class="criterio"><legend>${esc(c.nombre)}</legend>${nivelesRadios(c.id)}</fieldset>`).join('')}
+    <div class="field"><label for="com-${rubrica.id}-${esc(extra.evaluado || extra.tipo)}">Comentario</label><input type="text" id="com-${rubrica.id}-${esc(extra.evaluado || extra.tipo)}" name="comentario" maxlength="1000"></div>
+    <div class="msg-error" data-error hidden role="alert"></div>
+    <button type="submit" class="btn btn-primary btn-sm">Guardar valoración</button>
+  </form>`;
+}
+
+function pFicha() {
+  const f = state.cache.ficha;
+  const fase = f.exp.estado === 'EN_CURSO' ? f.exp.faseActual : null;
+  const rubricaFase = f.rubricas.find((r) => r.tipo === 'FASE' && r.fase === fase && r.experienciaId) || f.rubricas.find((r) => r.tipo === 'FASE' && r.fase === fase);
+  return `
+    <div class="page-head"><button type="button" class="btn-link" data-accion="volver">← Volver</button>
+      <h1>${esc(f.estudiante?.nombre)}</h1><p>${esc(f.exp.titulo)} · ${f.equipo ? `${esc(f.equipo.nombre)} · ${esc(f.rol || 'sin rol')}` : 'Sin equipo'}</p></div>
+    <div class="grid grid-4 section-gap">
+      <div class="stat-card"><div class="stat-label">Tareas hechas</div><div class="stat-value">${f.resumenTareas.hechas}/${f.resumenTareas.total}</div><div class="stat-sub">${f.resumenTareas.aTiempo} a tiempo</div></div>
+      <div class="stat-card"><div class="stat-label">Aportes en Idear</div><div class="stat-value">${f.aportes}</div></div>
+      <div class="stat-card"><div class="stat-label">Bitácoras</div><div class="stat-value">${f.bitacoras.length}</div></div>
+      <div class="stat-card"><div class="stat-label">Ánimo reciente</div><div class="stat-value" style="font-size:18px;">${f.emociones.slice(0, 5).map((r) => dotSem(r.color)).join(' ') || '—'}</div><div class="stat-sub">${f.emociones[0]?.nota ? esc(f.emociones[0].nota) : ''}</div></div>
+    </div>
+    <div class="grid grid-2">
+      <div class="card"><div class="card-title">Evaluación por fase</div>
+        <div class="table-wrap"><table class="data-table"><thead><tr><th>Fase</th><th>Auto</th><th>Co</th><th>Docente</th><th>Nota</th></tr></thead><tbody>
+        ${f.evaluacionPorFase.map((r) => `<tr><td>${NOMBRE_FASE[r.fase]}</td><td>${nota(r.autoevaluacion)}</td><td>${nota(r.coevaluacion)}</td><td>${nota(r.docente)}</td><td><b>${nota(r.nota)}</b></td></tr>`).join('')}</tbody></table></div>
+      </div>
+      <div class="card"><div class="card-title">Radar de co-creación</div>${radarHtml(f.radar)}</div>
+    </div>
+    ${state.role !== 'estudiante' && state.role !== 'directivo' && fase ? `<div class="card section-gap" style="margin-top:16px;"><div class="card-title">Valoración docente · ${NOMBRE_FASE[fase]}</div>
+      ${rubricaFase ? formValoracion(rubricaFase, { tipo: 'DOCENTE', evaluado: f.estudiante.id, exp: state.params.exp }) : '<p class="field-hint">No hay rúbrica para esta fase en el banco.</p>'}</div>` : ''}
+    <div class="card" style="margin-top:16px;"><div class="card-title">Tareas</div>${f.tareas.map((t) => tareaHtml({ ...t, responsable: { nombre: f.estudiante.nombre } }, false)).join('') || '<p class="field-hint">Sin tareas.</p>'}</div>
+    <div class="card" style="margin-top:16px;"><div class="card-title">Bitácora personal</div>${f.bitacoras.filter((b) => b.alcance === 'INDIVIDUAL').map((b) => bitacoraEntradaHtml(b, false)).join('') || '<p class="field-hint">Sin entradas personales.</p>'}</div>`;
+}
+
+// ============================================================
+// ESTUDIANTE · MI RETO
+// ============================================================
+const ACCION_POR_HACER = { semaforo: null, aporte: null, plan: 'equipo', bitacora_grupal: 'bitacora', bitacora_individual: 'bitacora', tareas: 'equipo', valoracion: 'evaluaciones', sintesis: 'equipo' };
+
+function pMiReto() {
+  const lista = state.cache.inicio || [];
+  if (!lista.length) return `<div class="page-head"><h1>Mi reto</h1></div>${emptyState('No tienes una experiencia en curso.', 'Cuando tu docente inicie una experiencia de aula para tu grupo, aquí verás el reto y lo que te toca en cada fase.')}`;
+  return lista.map((r) => {
+    const x = r.experiencia;
+    const aportes = state.cache.aportes?.[x.id];
+    return `
+    <section class="section-gap">
+      <div class="card reto-card">
+        <div class="list-row-sub">${esc(x.titulo)}${r.equipo ? ` · ${esc(r.equipo.nombre)}` : ''}${r.miRol ? ` · tu rol: <b>${esc(r.miRol)}</b>` : ''}</div>
+        <p class="reto">${esc(x.retoPregunta)}</p>
+        ${cicloHtml(x)}
+        <p class="paso-ayuda"><b>Ahora: ${esc(r.faseInfo.nombre)}.</b> ${esc(r.faseInfo.estudiante)}</p>
+        ${lista.length > 1 ? `<button type="button" class="btn btn-secondary btn-sm" data-accion="trabajar-en" data-id="${x.id}" ${state.expEstudiante?.id === x.id ? 'aria-pressed="true" disabled' : ''}>${state.expEstudiante?.id === x.id ? '✓ Trabajando en este reto' : 'Trabajar en este reto'}</button>` : ''}
+      </div>
+      <div class="card section-gap">
+        <div class="card-title">Qué me toca ahora</div>
+        ${r.porHacer.length ? `<ul class="por-hacer">${r.porHacer.map((p) => `<li>${ACCION_POR_HACER[p.clave] ? `<button type="button" class="btn-tarea" data-accion="ir" data-pantalla="${ACCION_POR_HACER[p.clave]}" data-exp="${x.id}">${esc(p.texto)} <span aria-hidden="true">→</span></button>` : `<span>${esc(p.texto)}</span>`}</li>`).join('')}</ul>` : '<p class="msg-ok">¡Estás al día!</p>'}
+      </div>
+      <div class="card section-gap">
+        <div class="card-title">¿Cómo te sientes con el reto?</div>
+        ${r.ultimaEmocion ? `<p class="list-row-sub">Último registro: ${dotSem(r.ultimaEmocion.color)} ${etq('semaforo', r.ultimaEmocion.color)} (${hace(r.ultimaEmocion.createdAt)})</p>` : ''}
+        <div class="field" style="margin-top:8px;"><label for="nota-${x.id}">¿Quieres contar algo? (opcional)</label><input type="text" id="nota-${x.id}" maxlength="300"></div>
+        <div class="semaforo-row">${['VERDE', 'AMARILLO', 'ROJO'].map((c) => `<button type="button" class="semaforo-btn sem-${c}" data-accion="semaforo" data-exp="${x.id}" data-color="${c}">${dotSem(c)} ${etq('semaforo', c)}</button>`).join('')}</div>
+      </div>
+      ${x.faseActual === 'IDEAR' ? `<div class="card section-gap">
+        <div class="card-title">Idear: comparte lo que sabes</div>
+        <form data-form="aporte" data-exp="${x.id}">
+          <fieldset class="field"><legend class="field-label">¿Qué vas a compartir?</legend>${opcionesRadio('tipo', Object.entries(ETQ.tipoAporte), 'IDEA')}</fieldset>
+          <div class="field"><label for="apTexto-${x.id}">Tu aporte</label><textarea id="apTexto-${x.id}" name="texto" required minlength="2" maxlength="1000"></textarea></div>
+          <div class="msg-error" data-error hidden role="alert"></div>
+          <button type="submit" class="btn btn-primary btn-sm">Compartir</button>
+        </form>
+        <div class="card-title" style="margin-top:16px;">Ideas del grupo</div>${muroAportes(aportes || [], false)}
+      </div>` : ''}
+      <div class="card section-gap">
+        <div class="card-title">Mis tareas</div>
+        ${r.misTareas.length ? r.misTareas.map((t) => `<div class="tarea ${t.vencida ? 'vencida' : ''}"><div class="tarea-main"><div class="list-row-title">${esc(t.titulo)}</div><div class="list-row-sub"><span class="tarea-fecha">${t.vencida ? 'venció' : 'para el'} ${fecha(t.fechaLimite)}</span> · ${etq('estadoTarea', t.estado)}</div></div>
+          ${badge(etq('prioridad', t.prioridad), BADGE_PRIO[t.prioridad])}<button type="button" class="btn btn-secondary btn-sm" data-accion="tarea-hecha" data-id="${t.id}">✓ Hecha</button></div>`).join('') : '<p class="field-hint">No tienes tareas pendientes.</p>'}
+      </div>
+      ${r.retroalimentacion.length ? `<div class="card"><div class="card-title">Retroalimentación reciente</div>${r.retroalimentacion.map((s) => `<p class="retro">💬 ${esc(s.retroalimentacion)} <span class="list-row-sub">· ${hace(s.createdAt)}</span></p>`).join('')}</div>` : ''}
+    </section>`;
+  }).join('');
+}
+
+// ============================================================
+// ESTUDIANTE · BITÁCORA DUA
+// ============================================================
+function pBitacora() {
+  const { exp, entradas, pausa } = state.cache.bitacora;
+  if (!exp) return emptyState('No tienes una experiencia en curso.');
+  const fase = exp.faseActual;
+  const preguntas = infoFase(fase).preguntasBitacora || [];
+  const alcance = fase === 'CONSOLIDAR' && state.ui.alcanceBitacora === 'GRUPAL' && !state.ui._alcanceElegido ? 'INDIVIDUAL' : state.ui.alcanceBitacora;
+  return `${selectorExp()}
+    <div class="page-head"><h1>Bitácora</h1><p>${esc(exp.titulo)} · fase <b>${NOMBRE_FASE[fase]}</b>. Escribe, graba un audio o sube una foto: lo que te quede más fácil.</p></div>
+    ${pausa ? `<form class="card section-gap destacada" data-form="pausa-respuesta" data-notif="${pausa.id}">
+      <div class="card-title">Pausa metacognitiva</div>
+      <p><b>${esc(pausa.mensaje.replace(/^Pausa metacognitiva:\s*/, ''))}</b></p>
+      <input type="hidden" name="pregunta" value="${esc(pausa.mensaje.replace(/^Pausa metacognitiva:\s*/, ''))}">
+      <div class="field"><label for="pzResp">Tu respuesta</label><textarea id="pzResp" name="pausa" required></textarea></div>
+      <button type="submit" class="btn btn-primary btn-sm">Responder</button>
+    </form>` : ''}
+    <form class="card section-gap" data-form="bitacora">
+      <div class="tabs" role="group" aria-label="Tipo de bitácora">
+        <button type="button" class="tab ${alcance === 'GRUPAL' ? 'active' : ''}" aria-pressed="${alcance === 'GRUPAL'}" data-accion="alcance" data-valor="GRUPAL">Del equipo</button>
+        <button type="button" class="tab ${alcance === 'INDIVIDUAL' ? 'active' : ''}" aria-pressed="${alcance === 'INDIVIDUAL'}" data-accion="alcance" data-valor="INDIVIDUAL">Personal (metacognición)</button>
+      </div>
+      <input type="hidden" name="alcance" value="${alcance}">
+      ${preguntas.map((q) => `<div class="field"><label for="bq-${q.clave}">${esc(q.texto)}</label><textarea id="bq-${q.clave}" name="r_${q.clave}"></textarea></div>`).join('')}
+      <div class="field"><label for="bqArchivo">Adjuntar audio, foto o video (opcional)</label><input type="file" id="bqArchivo" name="archivo" accept="audio/*,image/*,video/*"></div>
+      <div class="msg-error" data-error hidden role="alert"></div>
+      <button type="submit" class="btn btn-primary">Guardar en la bitácora</button>
+    </form>
+    <div class="card"><div class="card-title">Entradas anteriores</div>
+      ${entradas.length ? entradas.map((b) => bitacoraEntradaHtml(b, false)).join('') : '<p class="field-hint">Todavía no hay entradas.</p>'}</div>`;
+}
+
+// ============================================================
+// ESTUDIANTE · EVALUACIONES
+// ============================================================
+function pEvaluaciones() {
+  const d = state.cache.evaluaciones;
+  if (!d.exp) return emptyState('No tienes una experiencia en curso.');
+  const { pendientes, ficha } = d;
+  return `${selectorExp()}
+    <div class="page-head"><h1>Evaluaciones</h1><p>${esc(d.exp.titulo)}. Niveles: Bajo, Básico, Alto y Superior.</p></div>
+    ${pendientes.length ? pendientes.map((p) => `<div class="card section-gap">
+        <div class="card-title">${p.rubrica.tipo === 'RADAR' ? 'Radar de co-creación: ¿cómo te ves?' : p.tipo === 'COEVALUACION' ? `Coevaluación: ${esc(p.evaluado.nombre)}` : `Autoevaluación · ${esc(p.rubrica.nombre)}`}</div>
+        ${formValoracion(p.rubrica, { tipo: p.tipo, exp: d.exp.id, ...(p.evaluado ? { evaluado: p.evaluado.id } : {}) })}
+      </div>`).join('') : '<p class="msg-ok">No tienes valoraciones pendientes en esta fase.</p>'}
+    <div class="grid grid-2" style="margin-top:16px;">
+      <div class="card"><div class="card-title">Mis resultados por fase</div>
+        <div class="table-wrap"><table class="data-table"><thead><tr><th>Fase</th><th>Auto</th><th>Co</th><th>Docente</th><th>Nota</th></tr></thead><tbody>
+        ${ficha.evaluacionPorFase.map((r) => `<tr><td>${NOMBRE_FASE[r.fase]}</td><td>${nota(r.autoevaluacion)}</td><td>${nota(r.coevaluacion)}</td><td>${nota(r.docente)}</td><td><b>${nota(r.nota)}</b>${r.nivel ? ` ${etq('nivel', r.nivel)}` : ''}</td></tr>`).join('')}</tbody></table></div></div>
+      <div class="card"><div class="card-title">Mi radar de co-creación</div>${radarHtml(ficha.radar)}</div>
+    </div>`;
+}
+
+// ============================================================
+// RESUMEN (directivo y coordinación) e INFORMES
+// ============================================================
+function pResumen() {
+  const d = state.cache.inicio;
+  const activas = d.experiencias.filter((x) => x.estado === 'EN_CURSO');
+  return `
+    <div class="page-head"><h1>Resumen</h1><p>Experiencias de aula y en qué fase del ciclo de co-creación están. Datos agregados, sin información individual de estudiantes.</p></div>
+    <div class="grid grid-4 section-gap">
+      <div class="stat-card"><div class="stat-label">En curso</div><div class="stat-value">${d.porEstado.EN_CURSO}</div></div>
+      <div class="stat-card"><div class="stat-label">En preparación</div><div class="stat-value">${d.porEstado.BORRADOR + d.porEstado.PREPARADA}</div></div>
+      <div class="stat-card"><div class="stat-label">Cerradas</div><div class="stat-value">${d.porEstado.CERRADA}</div></div>
+      <div class="stat-card"><div class="stat-label">Equipos en riesgo</div><div class="stat-value txt-alerta">${activas.reduce((a, x) => a + (x.equipos?.enRiesgo || 0), 0)}</div></div>
+    </div>
+    <div class="card section-gap"><div class="card-title">Experiencias en curso por fase</div>
+      <div class="fases-conteo">${FASES.map((f) => `<div><span class="fc-num">${d.porFase[f]}</span><span>${NOMBRE_FASE[f]}</span></div>`).join('')}</div></div>
+    <div class="card"><div class="card-title">Experiencias</div>
+      ${d.experiencias.length ? `<div class="table-wrap" tabindex="0" role="region" aria-label="Experiencias"><table class="data-table">
+        <thead><tr><th>Experiencia</th><th>Grupo</th><th>Estado / fase</th><th>Equipos (al día · atención · riesgo)</th><th>Autoevaluación</th><th>Tareas a tiempo</th></tr></thead>
+        <tbody>${d.experiencias.map((x) => `<tr><td><b>${esc(x.titulo)}</b><div class="list-row-sub">${esc(x.docente)}</div></td><td>${esc(x.grupo)}</td>
+          <td>${x.estado === 'EN_CURSO' ? `${NOMBRE_FASE[x.faseActual]}${x.iteracion > 1 ? ` (vuelta ${x.iteracion})` : ''}` : etq('estadoExp', x.estado)}</td>
+          <td>${x.equipos ? `${x.equipos.alDia} · ${x.equipos.atencion} · <span class="${x.equipos.enRiesgo ? 'txt-alerta' : ''}">${x.equipos.enRiesgo}</span>` : '—'}</td>
+          <td>${x.participacionAutoevaluacion === null ? '—' : `${x.participacionAutoevaluacion}%`}</td><td>${x.tareasATiempo === null ? '—' : `${x.tareasATiempo}%`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="field-hint">Todavía no hay experiencias.</p>'}
+    </div>`;
+}
+
+function pInformes() {
+  const d = state.cache.informes;
+  return `
+    <div class="page-head"><h1>Informes</h1><p>Un archivo CSV (se abre en Excel) por experiencia: tareas, aportes, bitácoras y nota por fase de cada estudiante.${state.role === 'directivo' ? ' Para directivos los estudiantes aparecen anonimizados.' : ''}</p></div>
+    <div class="card">${d.experiencias.length ? d.experiencias.map((x) => `<div class="list-row"><div class="list-row-main"><div><div class="list-row-title">${esc(x.titulo)}</div><div class="list-row-sub">Grupo ${esc(x.grupo)} · ${etq('estadoExp', x.estado)}</div></div></div>
+      <button type="button" class="btn btn-secondary btn-sm" data-accion="informe" data-id="${x.id}">⬇ Descargar</button></div>`).join('') : '<p class="field-hint">No hay experiencias con datos.</p>'}</div>`;
+}
+
+// ============================================================
+// BANCO DE INSTRUMENTOS
+// ============================================================
+function pBanco() {
+  const rubricas = state.cache.banco || [];
+  const inst = state.marco?.instrumentos || {};
+  return `
+    <div class="page-head"><h1>Banco de instrumentos</h1><p>Instrumentos del marco Aula Viva Co-creada y en qué fase del ciclo se usan.</p></div>
+    <div class="card section-gap"><div class="card-title">Instrumentos por fase</div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Instrumento</th><th>Para qué</th><th>Fases</th></tr></thead><tbody>
+      ${Object.entries(inst).map(([k, v]) => `<tr><td><b>${esc(v.nombre)}</b></td><td>${esc(v.uso)}</td><td>${(state.marco.fases || []).filter((f) => f.instrumentos.includes(k)).map((f) => f.nombre).join(', ')}</td></tr>`).join('')}</tbody></table></div></div>
+    <div class="grid grid-2">${rubricas.map((r) => `<div class="card"><div class="card-title">${esc(r.nombre)}</div>
+      <div class="list-row-sub">${r.tipo === 'RADAR' ? 'Se aplica en Idear y en Consolidar' : `Fase ${NOMBRE_FASE[r.fase]}`}${r.experienciaId ? ' · propia de una experiencia' : ' · banco institucional'}</div>
+      <ul class="criterios">${(r.criterios || []).map((c) => `<li>${esc(c.nombre)}</li>`).join('')}</ul></div>`).join('')}</div>`;
+}
+
+// ============================================================
+// GRUPOS Y USUARIOS (coordinación)
+// ============================================================
+function pGrupos() {
+  const { grupos, docentes } = state.cache.grupos;
+  const admin = state.role === 'coordinador';
+  return `
+    <div class="page-head"><h1>${admin ? 'Grupos' : 'Mis grupos'}</h1></div>
+    ${admin ? `<form class="card section-gap form-inline" data-form="grupo"><label for="grNombre">Nuevo grupo</label><input type="text" id="grNombre" name="nombre" placeholder="Ej: 9B" required maxlength="40"><button type="submit" class="btn btn-primary btn-sm">Crear</button></form>` : ''}
+    ${grupos.length ? `<div class="grid grid-3">${grupos.map((g) => `<div class="card"><div class="card-title">Grupo ${esc(g.nombre)}</div>
+      <div class="list-row-sub">${g._count?.estudiantes ?? 0} estudiantes · ${g._count?.experiencias ?? 0} experiencias</div>
+      ${(g.docentes || []).map((dg) => `<div class="list-row-sub">Docente: <b>${esc(dg.docente.nombre)}</b></div>`).join('')}
+      ${admin ? `<form class="form-inline" data-form="asignar-docente" data-id="${g.id}" style="margin-top:8px;"><label class="sr-only" for="ad-${g.id}">Asignar docente</label><select id="ad-${g.id}" name="docenteId" required><option value="">Asignar docente…</option>${docentes.map((d) => `<option value="${d.id}">${esc(d.nombre)}</option>`).join('')}</select><button type="submit" class="btn btn-secondary btn-sm">Asignar</button></form>` : ''}
+    </div>`).join('')}</div>` : emptyState('No hay grupos.')}`;
+}
+
+function generarPasswordTemporal() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  const azar = new Uint32Array(10);
+  crypto.getRandomValues(azar);
+  return Array.from(azar, (n) => chars[n % chars.length]).join('') + '!';
+}
+
+function pUsuarios(rol) {
+  const { items, grupos } = state.cache.usuarios;
+  const p = state._passwordGenerada;
+  return `
+    <div class="page-head"><h1>${rol === 'DOCENTE' ? 'Docentes' : 'Estudiantes'}</h1></div>
+    ${p ? `<div class="msg-ok section-gap">Cuenta creada para <b>${esc(p.nombre)}</b> (${esc(p.email)}). Contraseña temporal: <code>${esc(p.password)}</code>. Cópiala y entrégala de forma segura: no se vuelve a mostrar.</div>` : ''}
+    <form class="card section-gap" data-form="usuario" data-rol="${rol}">
+      <div class="card-title">Nueva cuenta</div>
+      <div class="grid grid-2">
+        <div class="field"><label for="usNombre">Nombre completo</label><input type="text" id="usNombre" name="nombre" required minlength="2"></div>
+        <div class="field"><label for="usEmail">Correo</label><input type="email" id="usEmail" name="email" required></div>
+      </div>
+      ${rol === 'ESTUDIANTE' ? `<div class="field"><label for="usGrupo">Grupo</label><select id="usGrupo" name="grupoId" required><option value="">Selecciona</option>${grupos.map((g) => `<option value="${g.id}">${esc(g.nombre)}</option>`).join('')}</select></div>` : ''}
+      <div class="msg-error" data-error hidden role="alert"></div>
+      <button type="submit" class="btn btn-primary btn-sm">Crear cuenta</button>
+    </form>
+    <div class="card"><div class="table-wrap"><table class="data-table"><thead><tr><th>Nombre</th><th>Correo</th><th>Estado</th></tr></thead><tbody>
+      ${items.map((u) => `<tr><td>${esc(u.nombre)}</td><td>${esc(u.email)}</td><td>${badge(u.activo ? 'Activo' : 'Inactivo', u.activo ? 'ok' : 'neutral')}</td></tr>`).join('') || '<tr><td colspan="3">Sin cuentas.</td></tr>'}</tbody></table></div></div>`;
+}
+
+// ============================================================
+// NOTIFICACIONES Y PERFIL
+// ============================================================
+function pNotificaciones() {
   const notifs = state.cache.notificaciones || [];
-  if(!notifs.length) return `<div class="page-head"><h1>Notificaciones</h1></div>${emptyState('No tienes notificaciones.', 'Aquí aparecerán los avisos del asistente: actividades próximas, evidencias por revisar y alertas.')}`;
-  const sinLeer = notifs.filter(n=>!n.leida).length;
+  if (!notifs.length) return emptyState('No tienes notificaciones.', 'Aquí llegan los cambios de fase, la retroalimentación del docente y las alertas del seguimiento.');
+  const sinLeer = notifs.filter((n) => !n.leida).length;
   return `
-    <div class="page-head page-head-row">
-      <div><h1>Notificaciones</h1><p>${sinLeer ? `Tienes ${sinLeer} sin leer.` : 'Estás al día: todas están leídas.'}</p></div>
-      ${sinLeer ? `<button type="button" class="btn btn-secondary" id="btnMarcarTodasLeidas">✓ Marcar todas como leídas</button>` : ''}
-    </div>
-    <div id="notifError" class="msg-error" role="alert" hidden></div>
-    <ul class="lista-limpia">
-    ${notifs.map(n=>`<li class="alert-item ${n.nivel==='ALTA'?'alta':''} ${n.leida?'leida':''}">
-      <span aria-hidden="true">${n.leida?'✓':'⚠'}</span>
-      <span class="alert-text">${n.leida?'<span class="sr-only">Leída: </span>':''}${esc(n.mensaje)}</span>
-      ${n.leida ? '' : `<button type="button" class="btn-link" data-leer="${esc(n.id)}">Marcar como leída</button>`}
-    </li>`).join('')}
-    </ul>
-  `;
+    <div class="page-head page-head-row"><div><h1>${titulo('notificaciones')[0]}</h1><p>${sinLeer ? `Tienes ${sinLeer} sin leer.` : 'Estás al día.'}</p></div>
+      ${sinLeer ? '<button type="button" class="btn btn-secondary" data-accion="leer-todas">✓ Marcar todas como leídas</button>' : ''}</div>
+    <ul class="lista-limpia">${notifs.map((n) => `<li class="alert-item ${n.nivel === 'ALTA' ? 'alta' : ''} ${n.leida ? 'leida' : ''}">
+      <span aria-hidden="true">${n.leida ? '✓' : '•'}</span>
+      <span class="alert-text">${esc(n.mensaje)} <span class="list-row-sub">· ${hace(n.createdAt)}</span></span>
+      ${n.entidadTipo === 'Pausa' && state.role === 'estudiante' && !n.leida ? '<button type="button" class="btn-link" data-accion="ir" data-pantalla="bitacora">Responder</button>' : ''}
+      ${n.leida ? '' : `<button type="button" class="btn-link" data-accion="leer" data-id="${n.id}">Marcar como leída</button>`}
+    </li>`).join('')}</ul>`;
 }
 
-// ============================================================
-// PANTALLA: MI PERFIL (datos de cuenta + cambio de contraseña)
-// ============================================================
-function screenPerfil(){
+function pPerfil() {
   const u = state.usuario;
-  const rolLabel = { ADMINISTRADOR:'Coordinación', DOCENTE:'Docente', ESTUDIANTE:'Estudiante', DIRECTIVO:'Directivo' }[u.rol] || u.rol;
+  const rolLabel = { ADMINISTRADOR: 'Coordinación', DOCENTE: 'Docente', ESTUDIANTE: 'Estudiante', DIRECTIVO: 'Directivo' }[u.rol] || u.rol;
   return `
-    <div class="page-head"><h1>Mi perfil</h1><p>Datos de tu cuenta y cambio de contraseña.</p></div>
+    <div class="page-head"><h1>Mi perfil</h1></div>
     <div class="grid grid-2">
-      <div class="card">
-        <div class="card-title">Datos de la cuenta</div>
-        <dl class="datos-cuenta">
-          <dt>Nombre</dt><dd>${esc(u.nombre)}</dd>
-          <dt>Correo</dt><dd>${esc(u.email)}</dd>
-          <dt>Rol</dt><dd>${esc(rolLabel)}</dd>
-        </dl>
+      <div class="card"><div class="card-title">Datos de la cuenta</div>
+        <dl class="datos-cuenta"><dt>Nombre</dt><dd>${esc(u.nombre)}</dd><dt>Correo</dt><dd>${esc(u.email)}</dd><dt>Rol</dt><dd>${esc(rolLabel)}</dd></dl>
         <p class="field-hint">Si algún dato está mal, pide a la coordinación que lo corrija.</p>
-        <button type="button" class="btn btn-secondary" style="margin-top:16px;" onclick="cerrarSesion()">↪ Cerrar sesión</button>
-      </div>
-      <div class="card">
+        <button type="button" class="btn btn-secondary" style="margin-top:16px;" data-accion="salir">↪ Cerrar sesión</button></div>
+      <form class="card" data-form="password">
         <div class="card-title">Cambiar contraseña</div>
-        <div class="field"><label for="pwActual">Contraseña actual</label><input type="password" id="pwActual" autocomplete="current-password"></div>
-        <div class="field"><label for="pwNueva">Contraseña nueva</label><input type="password" id="pwNueva" autocomplete="new-password" aria-describedby="pwAyuda"><p class="field-hint" id="pwAyuda">Mínimo 8 caracteres.</p></div>
-        <div class="field"><label for="pwConfirmar">Repite la contraseña nueva</label><input type="password" id="pwConfirmar" autocomplete="new-password"></div>
-        <div id="perfilError" class="msg-error" role="alert" hidden></div>
-        <div id="perfilOk" class="msg-ok" role="status" hidden></div>
-        <button class="btn btn-primary" id="btnCambiarPassword">Actualizar contraseña</button>
-      </div>
-    </div>
-  `;
+        <div class="field"><label for="pwActual">Contraseña actual</label><input type="password" id="pwActual" name="actual" autocomplete="current-password" required></div>
+        <div class="field"><label for="pwNueva">Contraseña nueva</label><input type="password" id="pwNueva" name="nueva" autocomplete="new-password" minlength="8" required><p class="field-hint">Mínimo 8 caracteres.</p></div>
+        <div class="field"><label for="pwConfirmar">Repite la contraseña nueva</label><input type="password" id="pwConfirmar" name="confirmar" autocomplete="new-password" required></div>
+        <div class="msg-error" data-error hidden role="alert"></div>
+        <button type="submit" class="btn btn-primary">Actualizar contraseña</button>
+      </form>
+    </div>`;
 }
 
 // ============================================================
-// DASHBOARD INSTITUCIONAL (coordinador) — "Panel de implementación"
+// INTERACCIÓN: ACCIONES (clics) y FORMS (envíos)
 // ============================================================
-function screenDashboardInstitucional(){
-  const d = state.cache.inicio;
-  if(!d || !d.panel) return emptyState('No hay un proyecto configurado todavía. Ve a Configuración para crear uno.');
-  const { panel, indInst, indDoc, indEst, riesgos, notifs } = d;
-  const fases = panel.fases || [];
-  const estadoInfo = { COMPLETADA:['done','✓'], EN_EJECUCION:['active',null], NO_INICIADA:['pending',null] };
+const expId = () => state.cache.experiencia?.exp?.id || state.params.id;
 
-  return `
-    <div class="page-head"><h1>Panel de implementación</h1><p>Vista integral del proyecto Aula Viva Co-Creada.</p></div>
-
-    <div class="grid grid-4 section-gap">
-      <div class="stat-card"><div class="stat-label">Fases completadas</div><div class="stat-value">${panel.resumen.fasesCompletadas}/${panel.resumen.totalFases}</div></div>
-      <div class="stat-card"><div class="stat-label">Evidencias pendientes</div><div class="stat-value">${panel.resumen.evidenciasPendientes}</div></div>
-      <div class="stat-card"><div class="stat-label">Riesgos altos</div><div class="stat-value">${panel.resumen.riesgosAltos}</div></div>
-      <div class="stat-card"><div class="stat-label">Acciones en curso</div><div class="stat-value">${panel.resumen.accionesEnCurso}</div></div>
-    </div>
-
-    <div class="card section-gap">
-      <div class="card-title">Estado de las siete fases</div>
-      <div class="phase-ring-wrap">
-        ${fases.map((f,i)=>{
-          const [cls, mark] = estadoInfo[f.estado] || estadoInfo.NO_INICIADA;
-          let html = `<div class="phase-node ${cls}"><div class="phase-ring">${mark||f.numero}</div><div class="phase-node-label">${esc(f.nombre)}</div></div>`;
-          if(i<fases.length-1) html += `<div class="phase-connector ${f.estado==='COMPLETADA'?'filled':''}"></div>`;
-          return html;
-        }).join('')}
-      </div>
-    </div>
-
-    <div class="grid grid-3 section-gap">
-      <div class="card"><div class="card-title">Impacto institucional</div>${indInst.slice(0,3).map(i=>`<div class="ind-row"><div class="ind-top"><span class="ind-name" style="font-size:12px;">${esc(i.nombre)}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b></span></div></div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin indicadores.</p>'}</div>
-      <div class="card"><div class="card-title">Impacto docente</div>${indDoc.slice(0,3).map(i=>`<div class="ind-row"><div class="ind-top"><span class="ind-name" style="font-size:12px;">${esc(i.nombre)}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b></span></div></div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin indicadores.</p>'}</div>
-      <div class="card"><div class="card-title">Impacto estudiantil</div>${indEst.slice(0,3).map(i=>`<div class="ind-row"><div class="ind-top"><span class="ind-name" style="font-size:12px;">${esc(i.nombre)}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b></span></div></div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin indicadores.</p>'}</div>
-    </div>
-
-    <div class="grid grid-2">
-      <div class="card"><div class="card-title">Riesgos</div>${riesgos.slice(0,3).map(r=>`<div class="alert-item ${r.nivel==='ALTO'||r.nivel==='CRITICO'?'alta':''}">⚠ ${esc(r.descripcion)}</div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin riesgos registrados.</p>'}</div>
-      <div class="card"><div class="card-title">Alertas</div>${notifs.map(n=>`<div class="alert-item ${n.nivel==='ALTA'?'alta':''}">⚠ ${esc(n.mensaje)}</div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin alertas activas.</p>'}</div>
-    </div>
-  `;
-}
-
-// ============================================================
-// DASHBOARD EJECUTIVO (directivo — solo lectura, alto nivel)
-// ============================================================
-function screenDashboardEjecutivo(){
-  const d = state.cache.inicio;
-  if(!d || !d.panel) return emptyState('No hay un proyecto configurado todavía.');
-  const { panel, indInst, indDoc, indEst, riesgos, notifs } = d;
-  const principales = [...indInst.slice(0,2), ...indDoc.slice(0,1), ...indEst.slice(0,1)];
-
-  return `
-    <div class="page-head"><h1>Resumen general</h1><p>Cómo va el proyecto en una mirada. Vista de solo consulta: no se muestran datos individuales de estudiantes.</p></div>
-    <div class="grid grid-4 section-gap">
-      <div class="stat-card"><div class="stat-label">Fases completadas</div><div class="stat-value">${panel.resumen.fasesCompletadas}/${panel.resumen.totalFases}</div></div>
-      <div class="stat-card"><div class="stat-label">Riesgos altos</div><div class="stat-value">${panel.resumen.riesgosAltos}</div></div>
-      <div class="stat-card"><div class="stat-label">Evidencias pendientes</div><div class="stat-value">${panel.resumen.evidenciasPendientes}</div></div>
-      <div class="stat-card"><div class="stat-label">Acciones en curso</div><div class="stat-value">${panel.resumen.accionesEnCurso}</div></div>
-    </div>
-    <div class="grid grid-2">
-      <div class="card">
-        <div class="card-title">Indicadores principales (actual / meta)</div>
-        ${principales.map(i=>`
-          <div class="ind-row"><div class="ind-top"><span class="ind-name">${esc(i.nombre)}</span><span class="ind-nums"><b>${fmtVal(i.valorActual, i.unidad)}</b> / ${fmtVal(i.meta, i.unidad)}</span></div>
-          ${i.meta!=null && i.valorActual!=null ? `<div class="progress-track"><div class="progress-fill" style="width:${Math.min(100,(i.valorActual/i.meta)*100)}%"></div></div>` : ''}</div>
-        `).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin indicadores configurados.</p>'}
-      </div>
-      <div class="card">
-        <div class="card-title">Alertas y riesgos altos</div>
-        ${[...notifs.map(n=>n.mensaje), ...riesgos.filter(r=>r.nivel==='ALTO'||r.nivel==='CRITICO').map(r=>r.descripcion)].map(m=>`<div class="alert-item alta">⚠ ${esc(m)}</div>`).join('') || '<p style="font-size:12px;color:var(--ink-600);">Sin alertas activas.</p>'}
-      </div>
-    </div>
-    <p class="field-hint" style="margin-top:16px;">¿Necesitas el detalle? Usa <a href="#" onclick="goto('reportes');return false;">Descargar informes</a> para abrirlo en Excel.</p>
-  `;
-}
-
-// ============================================================
-// DASHBOARD ESTUDIANTE
-// ============================================================
-function screenEstudianteInicio(){
-  const d = state.cache.inicio;
-  if(!d) return emptyState('Aún no hay datos para mostrar.');
-  // Misma regla que "Mi actividad": la que está en curso, si no la próxima.
-  const actividadActual = actividadActualDe(d.actividades) || d.actividades[0];
-  const primerNombre = esc((state.usuario.nombre||'').split(' ')[0]);
-  return `
-    <div class="page-head"><h1>Hola${primerNombre ? ', '+primerNombre : ''} 👋</h1><p>Este es tu espacio en Aula Viva Co-Creada.</p></div>
-    <div class="card section-gap">
-      <div class="card-title">Actividad actual</div>
-      ${actividadActual ? `
-        <h3 style="font-family:var(--font-display); font-size:17px; color:var(--moss-900);">${esc(actividadActual.nombre)}</h3>
-        <p style="font-size:12.5px; color:var(--ink-600); margin:6px 0 12px;">${formatDate(actividadActual.fechaProgramada)}</p>
-        <button class="btn btn-primary" onclick="goto('mi-actividad')">Ver mi actividad →</button>
-      ` : '<p style="font-size:14px;color:var(--ink-600);">Todavía no tienes actividades. Tu docente las publicará aquí.</p>'}
-    </div>
-    <div class="grid grid-2">
-      <div class="card">
-        <div class="card-title">Mi meta SMART</div>
-        <p style="font-size:12.5px; line-height:1.6;">${esc(d.bitacora?.objetivo || 'Aún no has registrado tu meta.')}</p>
-        <button class="btn btn-ghost" onclick="goto('bitacora')">Ver mi bitácora →</button>
-      </div>
-      <div class="card">
-        <div class="card-title">Comentarios recibidos</div>
-        <p style="font-size:14px; line-height:1.6; color:var(--ink-600);">Mira el estado de tu última evidencia revisada.</p>
-        <button class="btn btn-ghost" onclick="goto('retro')">Ver comentarios →</button>
-      </div>
-    </div>
-  `;
-}
-
-// ============================================================
-// EVENT BINDING — ahora con llamadas reales a la API
-// ============================================================
-function mostrarErrorEnCaja(id, mensaje){
-  const box = document.getElementById(id);
-  if(box){ box.textContent = mensaje; box.hidden = false; box.style.display = 'block'; }
-}
-function ocultarCaja(id){ const box = document.getElementById(id); if(box){ box.hidden = true; box.style.display = 'none'; } }
-function horaActual(){ return new Date().toLocaleTimeString('es-CO', {hour:'numeric', minute:'2-digit'}); }
-
-function bindScreenEvents(){
-  const btnIrHoy = document.getElementById('btnIrHoy');
-  if(btnIrHoy) btnIrHoy.onclick = ()=> goto('hoy');
-
-  // Comenzar actividad -> marca EN_EJECUCION en el backend de una vez.
-  const btnComenzar = document.getElementById('btnComenzar');
-  if(btnComenzar) btnComenzar.onclick = async ()=>{
-    btnComenzar.disabled = true; btnComenzar.textContent = 'Iniciando…';
-    state._avisoFlujo = null;
-    try{
-      await API.actividades.iniciar(state.cache.actividadHoy.id);
-    }catch(err){
-      // No bloquea la clase, pero ahora el docente se entera en lugar de solo la consola.
-      state._avisoFlujo = 'No se pudo marcar la actividad como iniciada en el servidor (' + (err.message || 'error') + '). Puedes continuar: el cierre se guardará igual.';
+const ACCIONES = {
+  reintentar: () => goto(state.screen, state.params),
+  volver: () => (state._anterior ? goto(state._anterior.screen, state._anterior.params) : goto('inicio')),
+  ir: (b) => {
+    state._anterior = { screen: state.screen, params: state.params };
+    const { pantalla, accion, ...params } = b.dataset;
+    if (state.role === 'estudiante' && params.exp) { state.expEstudiante = { id: params.exp }; delete params.exp; }
+    return goto(pantalla, params);
+  },
+  salir: () => cerrarSesion(),
+  'trabajar-en': (b) => { state.expEstudiante = { id: b.dataset.id }; renderScreen(); toast('Mi equipo, Bitácora y Evaluaciones muestran ahora este reto.'); },
+  'ver-fase': (b) => {
+    state.ui.faseVista = b.dataset.fase;
+    if (!b.dataset.mantenerTab) state.ui.tabExp = 'fase';
+    return refrescar();
+  },
+  'tab-exp': (b) => { state.ui.tabExp = b.dataset.tab; renderScreen(); },
+  mostrar: (b) => { const p = document.getElementById(b.dataset.objetivo); if (p) { p.hidden = !p.hidden; if (!p.hidden) p.querySelector('input,select,textarea')?.focus(); } },
+  chip: (b) => { const d = document.getElementById(b.dataset.destino); if (d) { d.value = d.value && d.tagName === 'TEXTAREA' ? `${d.value} ${b.dataset.texto}` : b.dataset.texto; d.focus(); } },
+  alcance: (b) => { state.ui.alcanceBitacora = b.dataset.valor; state.ui._alcanceElegido = true; renderScreen(); },
+  async avanzar() {
+    const exp = state.cache.experiencia.exp;
+    const sig = FASES[FASES.indexOf(exp.faseActual) + 1];
+    if (!confirm(`¿Pasar toda la experiencia a ${NOMBRE_FASE[sig]}? Los estudiantes recibirán un aviso.`)) return;
+    try {
+      await API.experiencias.avanzar(exp.id);
+    } catch (err) {
+      if (err.status !== 409) throw err;
+      if (!confirm(`${err.message}\n\n¿Pasar de todos modos?`)) return;
+      await API.experiencias.avanzar(exp.id, true);
     }
-    state.flowStep = 1;
-    renderScreen();
-  };
+    state.ui.faseVista = sig;
+    toast(`La experiencia pasó a ${NOMBRE_FASE[sig]}.`);
+    return refrescar();
+  },
+  async iniciar() {
+    await API.experiencias.iniciar(expId());
+    state.ui.faseVista = 'IDEAR'; state.ui.tabExp = 'fase';
+    toast('¡Ciclo iniciado en Idear!');
+    return refrescar();
+  },
+  async 'eliminar-exp'() {
+    if (!confirm('¿Eliminar esta experiencia? No se puede deshacer.')) return;
+    await API.experiencias.eliminar(expId());
+    toast('Experiencia eliminada.');
+    return goto('experiencias');
+  },
+  async 'eliminar-equipo'(b) {
+    if (!confirm('¿Quitar este equipo? Sus integrantes quedan libres.')) return;
+    await API.equipos.eliminar(b.dataset.id);
+    return refrescar();
+  },
+  async alertas() {
+    const r = await API.experiencias.evaluarAlertas(expId());
+    toast(r.creadas ? `Se revisaron las alertas (${r.creadas}). Mira tus notificaciones.` : 'Sin alertas nuevas.');
+    onNuevaNotificacion();
+  },
+  async informe(b) {
+    await API.experiencias.descargarInforme(b.dataset.id, `informe-${b.dataset.id.slice(0, 8)}.csv`);
+  },
+  async destacar(b) { await API.aportes.destacar(b.dataset.id); return refrescar(); },
+  async 'proponer-plan'() {
+    await API.equipos.proponerPlan(state.cache.equipo.equipo.id);
+    toast('Plan enviado al docente.');
+    return refrescar();
+  },
+  async 'eliminar-acuerdo'(b) { await API.acuerdos.eliminar(b.dataset.id); return refrescar(); },
+  async 'tarea-hecha'(b) { await API.tareas.actualizar(b.dataset.id, { estado: 'HECHA' }); toast('¡Tarea hecha!'); return refrescar(); },
+  async semaforo(b) {
+    const notaEl = document.getElementById(`nota-${b.dataset.exp}`);
+    await API.emociones.registrar({ experienciaId: b.dataset.exp, color: b.dataset.color, nota: notaEl?.value.trim() || undefined });
+    toast('Gracias por contarnos cómo te sientes.');
+    return refrescar();
+  },
+  async leer(b) { await API.notificaciones.marcarLeida(b.dataset.id); return refrescar(); },
+  async 'leer-todas'() { await API.notificaciones.marcarTodasLeidas(); return refrescar(); },
+};
 
-  // Lista de preparación: se actualiza solo la casilla tocada (sin redibujar la
-  // pantalla), así el foco del teclado no se pierde.
-  document.querySelectorAll('[data-check]').forEach(item=>{
-    item.onclick = ()=>{
-      const key = item.dataset.check;
-      state.checklist[key] = !state.checklist[key];
-      item.setAttribute('aria-checked', String(state.checklist[key]));
-      item.querySelector('.check-box').classList.toggle('checked', state.checklist[key]);
-      const listos = Object.values(state.checklist).every(Boolean);
-      const next = document.getElementById('btnNextStep');
-      if(next){ next.disabled = !listos; }
-      const ayuda = document.getElementById('ayudaPaso');
-      if(ayuda) ayuda.hidden = listos;
+const CAMBIOS = {
+  'exp-estudiante'(s) { state.expEstudiante = { id: s.value }; return refrescar(); },
+  async 'estado-tarea'(s) { await API.tareas.actualizar(s.dataset.id, { estado: s.value }); toast('Tarea actualizada.'); return refrescar(); },
+};
+
+function datos(form) { return Object.fromEntries(new FormData(form).entries()); }
+async function subirSiHay(form, nombre) {
+  const archivo = form.elements[nombre]?.files?.[0];
+  if (!archivo) return undefined;
+  const r = await API.evidencias.subir(archivo);
+  return r.url;
+}
+
+const FORMS = {
+  async experiencia(f) {
+    const d = datos(f);
+    const dto = {
+      titulo: d.titulo, retoPregunta: d.retoPregunta, objetivos: d.objetivos || undefined,
+      competencias: lineas(d.competencias), productosEsperados: d.productosEsperados || undefined,
+      microentregablesSugeridos: lineas(d.microentregablesSugeridos), criteriosValoracion: d.criteriosValoracion || undefined,
+      recursos: d.recursos || undefined, rolesColaborativos: lineas(d.rolesColaborativos),
+      fechaInicio: d.fechaInicio, fechaFin: d.fechaFin,
+      ...(d.grupoId ? { grupoId: d.grupoId } : {}), ...(d.docenteId ? { docenteId: d.docenteId } : {}),
     };
-  });
-
-  // Guarda lo escrito en el paso actual antes de moverse (adelante o atrás).
-  const guardarTextosPaso = ()=>{
-    const obs = document.getElementById('observacionesLibres');
-    if(obs) state._observaciones = obs.value;
-    const ev = document.getElementById('evidenciaDescripcion');
-    if(ev) state._evidenciaDescripcion = ev.value;
-    const aj = document.getElementById('ajusteText');
-    if(aj) state.cierre.ajuste = aj.value;
-  };
-  const irAPaso = (n)=>{
-    guardarTextosPaso();
-    state._avisoFlujo = null;
-    if(n < 1){ state.flowStep = 0; renderScreen(); return; }
-    state.flowStep = n;
-    renderScreen();
-    const card = document.getElementById('flujoCard');
-    const titulo = card && card.querySelector('h2');
-    if(titulo){ titulo.setAttribute('tabindex','-1'); titulo.focus(); }
-  };
-
-  const btnNext = document.getElementById('btnNextStep');
-  if(btnNext) btnNext.onclick = ()=> irAPaso(state.flowStep + 1);
-  const btnPrev = document.getElementById('btnPrevStep');
-  if(btnPrev) btnPrev.onclick = ()=> irAPaso(state.flowStep - 1);
-
-  // Escalas y opciones: actualización en el lugar, sin perder lo escrito en
-  // "¿Qué ajustarías?" (antes cada clic redibujaba y borraba ese texto).
-  const marcarSeleccion = (row, opt)=>{
-    row.querySelectorAll('button').forEach(b=>{
-      const sel = b === opt;
-      b.classList.toggle('selected', sel);
-      b.setAttribute('aria-pressed', String(sel));
-    });
-    const campo = row.closest('.field');
-    if(campo) campo.classList.remove('field-invalid');
-  };
-  document.querySelectorAll('[data-scale]').forEach(row=>{
-    row.querySelectorAll('.scale-opt').forEach(opt=>{
-      opt.onclick = ()=>{ state.cierre[row.dataset.scale] = parseInt(opt.dataset.val); marcarSeleccion(row, opt); };
-    });
-  });
-
-  document.querySelectorAll('[data-choice]').forEach(row=>{
-    row.querySelectorAll('.choice-pill').forEach(opt=>{
-      opt.onclick = ()=>{ state.cierre[row.dataset.choice] = opt.dataset.val; marcarSeleccion(row, opt); };
-    });
-  });
-
-  // Guardar cierre de sesión — llamada real, el corazón del producto.
-  const btnGuardar = document.getElementById('btnGuardarCierre');
-  if(btnGuardar) btnGuardar.onclick = async ()=>{
-    const ajusteEl = document.getElementById('ajusteText');
-    state.cierre.ajuste = ajusteEl ? ajusteEl.value : '';
-
-    const nombresCampos = { participacion:'participación', colaboracion:'colaboración', autonomia:'autonomía', metaSmart:'meta SMART' };
-    const faltan = Object.keys(nombresCampos).filter(k=>!state.cierre[k]);
-    document.querySelectorAll('.field-invalid').forEach(f=>f.classList.remove('field-invalid'));
-    if(faltan.length){
-      faltan.forEach(k=>{ const f = document.getElementById('campo_'+k); if(f) f.classList.add('field-invalid'); });
-      mostrarErrorEnCaja('cierreErrorBox', 'Falta responder: ' + faltan.map(k=>nombresCampos[k]).join(', ') + '.');
-      const primero = document.querySelector('#campo_'+faltan[0]+' button');
-      if(primero) primero.focus();
-      return;
+    const x = f.dataset.id ? await API.experiencias.actualizar(f.dataset.id, dto) : await API.experiencias.crear(dto);
+    toast(f.dataset.id ? 'Cambios guardados.' : 'Experiencia creada. Ahora arma los equipos.');
+    state.ui.tabExp = 'preparacion';
+    return goto('experiencia', { id: x.id });
+  },
+  async equipo(f) {
+    const d = new FormData(f);
+    const miembros = d.getAll('miembro').map((estudianteId) => ({ estudianteId }));
+    if (!miembros.length) throw new Error('Marca al menos un integrante.');
+    await API.experiencias.crearEquipo(expId(), { nombre: d.get('nombre'), miembros });
+    toast('Equipo creado.');
+    return refrescar();
+  },
+  async 'equipos-auto'(f) {
+    const tam = Math.max(2, Number(datos(f).tam) || 4);
+    const exp = state.cache.experiencia.exp;
+    const asignados = new Set(exp.equipos.flatMap((e) => e.miembros.map((m) => m.estudianteId)));
+    const libres = exp.grupo.estudiantes.filter((s) => !asignados.has(s.id)).map((s) => s.id);
+    for (let i = libres.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [libres[i], libres[j]] = [libres[j], libres[i]]; }
+    const nEquipos = Math.max(1, Math.round(libres.length / tam));
+    let n = exp.equipos.length;
+    const nombres = new Set(exp.equipos.map((e) => e.nombre));
+    for (let k = 0; k < nEquipos; k++) {
+      const miembros = libres.filter((_, i) => i % nEquipos === k).map((estudianteId) => ({ estudianteId }));
+      let nombre;
+      do { nombre = `Equipo ${++n}`; } while (nombres.has(nombre));
+      await API.experiencias.crearEquipo(exp.id, { nombre, miembros });
     }
-
-    const mapaMeta = { 'Sí':'SI', 'Parcialmente':'PARCIALMENTE', 'No':'NO' };
-    btnGuardar.disabled = true; btnGuardar.textContent = 'Guardando…';
-    try{
-      const dto = {
-        actividadId: state.cache.actividadHoy.id,
-        participacion: state.cierre.participacion,
-        colaboracion: state.cierre.colaboracion,
-        autonomia: state.cierre.autonomia,
-        metaSmartCumplida: mapaMeta[state.cierre.metaSmart],
-        dificultadPrincipal: state.cierre.dificultad || undefined,
-        ajusteSugerido: state.cierre.ajuste || undefined,
-        evidenciaTexto: state._evidenciaDescripcion || undefined,
-      };
-      const resultado = await API.cierresSesion.crear(dto);
-      state.cache.ultimoCierre = resultado;
-      // Marca la actividad como COMPLETADA (antes quedaba EN_EJECUCION para
-      // siempre y la fase no avanzaba). El backend valida evidencia e
-      // instrumento: si responde 400 se muestra su motivo en la confirmación.
-      state.cache.cierreActividad = null;
-      try{
-        await API.actividades.cerrar(state.cache.actividadHoy.id);
-        state.cache.cierreActividad = { ok:true };
-      }catch(errCerrar){
-        state.cache.cierreActividad = { ok:false, mensaje: errCerrar.message || 'No se pudo marcar la actividad como completada.' };
-      }
-      state.flowStep = 6;
-      state._observaciones = ''; state._evidenciaDescripcion = '';
-      renderScreen();
-      const t = document.getElementById('tituloConfirmacion'); if(t) t.focus();
-      onNuevaNotificacion();
-    }catch(err){
-      mostrarErrorEnCaja('cierreErrorBox', err.message || 'No se pudo guardar el cierre de sesión.');
-      btnGuardar.disabled = false; btnGuardar.textContent = 'Guardar cierre';
-    }
-  };
-
-  const btnVolver = document.getElementById('btnVolverInicio');
-  if(btnVolver) btnVolver.onclick = ()=>{
-    state.flowStep = 0;
-    state.checklist = { recursos:false, espacio:false, roles:false, meta:false };
-    state.cierre = { participacion:null, colaboracion:null, autonomia:null, metaSmart:null, dificultad:null, ajuste:'', evidenciaTexto:'' };
-    goto('inicio');
-  };
-
-  document.querySelectorAll('[data-indtab]').forEach(tab=>{
-    tab.onclick = async ()=>{
-      state._indTab = tab.dataset.indtab;
-      state.loading = true; renderScreen();
-      try{ await cargarDatosPantalla('indicadores'); } catch(e){ state.loadError = e.message; }
-      state.loading = false; renderScreen();
-      const activa = document.querySelector(`[data-indtab="${state._indTab}"]`); if(activa) activa.focus();
-    };
-  });
-
-  const btnGuardarBitacora = document.getElementById('btnGuardarBitacora');
-  if(btnGuardarBitacora) btnGuardarBitacora.onclick = async ()=>{
-    const dto = {};
-    ['objetivo','medicion','acciones','recursos','dificultades','aprendizajes','ajustes','evidencia'].forEach(k=>{
-      const elx = document.getElementById('bit_'+k);
-      if(elx) dto[k] = elx.value;
-    });
-    const infoBit = state.cache.bitacora || {};
-    if(infoBit.actividad) dto.actividadId = infoBit.actividad.id;
-    btnGuardarBitacora.disabled = true; btnGuardarBitacora.textContent = 'Guardando…';
-    ocultarCaja('bitacoraError'); ocultarCaja('bitacoraOk');
-    try{
-      await API.bitacoras.guardar(dto);
-      const yaEditaba = !!infoBit.editando;
-      state.cache.bitacora = { ...infoBit, datos: { ...(infoBit.datos||{}), ...dto }, editando: !!infoBit.actividad || yaEditaba };
-      mostrarErrorEnCaja('bitacoraOk', `✓ Bitácora guardada (${horaActual()})`);
-    }catch(err){
-      mostrarErrorEnCaja('bitacoraError', err.message || 'No se pudo guardar la bitácora. Lo que escribiste sigue aquí; inténtalo de nuevo.');
-    }
-    btnGuardarBitacora.disabled = false; btnGuardarBitacora.textContent = 'Guardar bitácora';
-  };
-
-  const btnGuardarConfig = document.getElementById('btnGuardarConfig');
-  if(btnGuardarConfig) btnGuardarConfig.onclick = async ()=>{
-    const nombre = document.getElementById('cfgNombre').value;
-    const poblacionInicial = document.getElementById('cfgPoblacion').value;
-    btnGuardarConfig.disabled = true;
-    ocultarCaja('configError'); ocultarCaja('configOk');
-    try{
-      await API.proyectos.actualizar(state.proyecto.id, { nombre, poblacionInicial });
-      await bootstrapProyecto();
-      mostrarErrorEnCaja('configOk', `✓ Cambios guardados (${horaActual()})`);
-    }catch(err){ mostrarErrorEnCaja('configError', err.message || 'No se pudo guardar la configuración.'); }
-    btnGuardarConfig.disabled = false;
-  };
-
-  const btnMarcarTodas = document.getElementById('btnMarcarTodasLeidas');
-  if(btnMarcarTodas) btnMarcarTodas.onclick = async ()=>{
-    btnMarcarTodas.disabled = true;
-    try{
-      await API.notificaciones.marcarTodasLeidas();
-      state.notifNoLeidas = 0; actualizarCampana();
-      recargarPantallaActual();
-    }catch(err){ btnMarcarTodas.disabled = false; mostrarErrorEnCaja('notifError', err.message); }
-  };
-
-  document.querySelectorAll('[data-leer]').forEach(b=>{
-    b.onclick = async ()=>{
-      b.disabled = true;
-      try{
-        await API.notificaciones.marcarLeida(b.dataset.leer);
-        const n = (state.cache.notificaciones||[]).find(x=>x.id===b.dataset.leer); if(n) n.leida = true;
-        state.notifNoLeidas = Math.max(0, (state.notifNoLeidas||1) - 1); actualizarCampana();
-        renderScreen();
-      }catch(err){ b.disabled = false; mostrarErrorEnCaja('notifError', err.message); }
-    };
-  });
-
-  // Reportes: descarga autenticada con aviso de progreso y de error.
-  document.querySelectorAll('[data-reporte]').forEach(b=>{
-    b.onclick = async ()=>{
-      const original = b.textContent;
-      b.disabled = true; b.textContent = 'Preparando archivo…';
-      ocultarCaja('reportesError');
-      try{
-        await API.reportes.descargarCsv(b.dataset.reporte, b.dataset.archivo);
-        b.textContent = '✓ Descargado';
-        setTimeout(()=>{ b.textContent = original; b.disabled = false; }, 2500);
-      }catch(err){
-        mostrarErrorEnCaja('reportesError', err.message || 'No se pudo descargar el reporte.');
-        b.textContent = original; b.disabled = false;
-      }
-    };
-  });
-
-  // Crear usuario (docente/estudiante) desde coordinación.
-  const btnMostrarCrearDocente = document.getElementById('btnMostrarCrearDocente');
-  if(btnMostrarCrearDocente) btnMostrarCrearDocente.onclick = ()=>{ state._crear.docente = true; state._passwordGenerada = null; renderScreen(); };
-
-  const btnMostrarCrearEstudiante = document.getElementById('btnMostrarCrearEstudiante');
-  if(btnMostrarCrearEstudiante) btnMostrarCrearEstudiante.onclick = ()=>{ state._crear.estudiante = true; state._passwordGenerada = null; renderScreen(); };
-
-  const btnCancelarCrear = document.getElementById('btnCancelarCrear');
-  if(btnCancelarCrear) btnCancelarCrear.onclick = ()=>{ state._crear.docente = false; state._crear.estudiante = false; renderScreen(); };
-
-  const btnCrearUsuario = document.getElementById('btnCrearUsuario');
-  if(btnCrearUsuario) btnCrearUsuario.onclick = async ()=>{
-    const rol = btnCrearUsuario.dataset.rol;
-    const nombre = document.getElementById('nuevoNombre').value.trim();
-    const email = document.getElementById('nuevoEmail').value.trim();
-    const grupoSel = document.getElementById('nuevoGrupo');
-    const grupoId = grupoSel ? grupoSel.value : undefined;
-
-    if(!nombre || !email){ mostrarErrorEnCaja('crearUsuarioError', 'Completa nombre y correo.'); return; }
-    if(rol==='ESTUDIANTE' && !grupoId){ mostrarErrorEnCaja('crearUsuarioError', 'Selecciona un grupo.'); return; }
-
+    toast(`${nEquipos} equipo(s) creados.`);
+    return refrescar();
+  },
+  async iterar(f) {
+    const d = datos(f);
+    await API.experiencias.iterar(expId(), d.fase, d.motivo || undefined);
+    state.ui.faseVista = d.fase;
+    toast(`Nueva vuelta del ciclo desde ${NOMBRE_FASE[d.fase]}.`);
+    return refrescar();
+  },
+  async pausa(f) {
+    const r = await API.experiencias.pausa(expId(), datos(f).pregunta);
+    toast(`Pausa enviada a ${r.enviadas} estudiante(s).`);
+    f.reset(); f.hidden = true;
+  },
+  async diagnostica(f) { await API.experiencias.actualizar(expId(), { valoracionDiagnostica: datos(f).valoracionDiagnostica }); toast('Valoración guardada.'); },
+  async cerrar(f) {
+    if (!confirm('¿Cerrar la experiencia? Después no se podrán registrar más datos.')) return;
+    const d = datos(f);
+    await API.experiencias.cerrar(expId(), Object.fromEntries(Object.entries(d).filter(([, v]) => v)));
+    toast('Experiencia cerrada.');
+    return refrescar();
+  },
+  async aporte(f) { const d = datos(f); await API.experiencias.aportar(f.dataset.exp, { tipo: d.tipo, texto: d.texto }); toast('¡Gracias por tu aporte!'); return refrescar(); },
+  async roles(f) {
+    const roles = Object.entries(datos(f)).map(([estudianteId, rol]) => ({ estudianteId, rol: rol || undefined }));
+    await API.equipos.roles(state.cache.equipo.equipo.id, roles);
+    toast('Roles guardados.');
+    return refrescar();
+  },
+  async acuerdo(f) { await API.equipos.acuerdo(state.cache.equipo.equipo.id, datos(f)); return refrescar(); },
+  async tarea(f) {
+    const d = datos(f);
+    await API.equipos.tarea(state.cache.equipo.equipo.id, { titulo: d.titulo, responsableId: d.responsableId, prioridad: d.prioridad, fechaLimite: d.fechaLimite, recursos: d.recursos || undefined });
+    toast('Tarea agregada.');
+    return refrescar();
+  },
+  async grafo(f) {
+    const d = datos(f);
+    const relaciones = lineas(d.relaciones).map((l) => {
+      const [par, tipo] = l.split(':');
+      const [desde, hacia] = (par || '').split('->').map((s) => (s || '').trim());
+      return desde && hacia ? { desde, hacia, ...(tipo?.trim() ? { tipo: tipo.trim() } : {}) } : null;
+    }).filter(Boolean);
+    const imagenUrl = await subirSiHay(f, 'foto');
+    await API.equipos.grafo(state.cache.equipo.equipo.id, { conceptos: lineas(d.conceptos), relaciones, ...(imagenUrl ? { imagenUrl } : {}) });
+    toast('Grafo guardado.');
+    return refrescar();
+  },
+  async 'revisar-plan'(f, sub) {
+    await API.equipos.revisarPlan(state.cache.equipo.equipo.id, sub?.value === 'si', datos(f).comentario || undefined);
+    toast(sub?.value === 'si' ? 'Plan aprobado.' : 'Se pidieron ajustes al equipo.');
+    return refrescar();
+  },
+  async seguimiento(f) {
+    const d = datos(f);
+    await API.equipos.seguimiento(state.cache.equipo.equipo.id, { avance: d.avance, observacion: d.observacion || undefined, retroalimentacion: d.retroalimentacion || undefined });
+    toast(d.retroalimentacion ? 'Registrado y enviado al equipo.' : 'Registrado.');
+    return refrescar();
+  },
+  async evidencia(f) {
+    const d = datos(f);
+    const archivoUrl = await subirSiHay(f, 'archivo');
+    await API.evidencias.crear({ equipoId: state.cache.equipo.equipo.id, tipo: d.tipo, descripcion: d.descripcion, tareaId: d.tareaId || undefined, archivoUrl, fuentes: d.fuentes || undefined, fuentesVerificadas: !!d.fuentesVerificadas });
+    toast('Evidencia guardada.');
+    return refrescar();
+  },
+  async 'retro-evidencia'(f, sub) {
+    await API.evidencias.revisar(f.dataset.id, { estado: sub?.value || 'REVISADA', retroalimentacion: datos(f).retroalimentacion || undefined });
+    toast('Retroalimentación enviada.');
+    return refrescar();
+  },
+  async 'retro-bitacora'(f) { await API.bitacoras.retro(f.dataset.id, datos(f).texto); toast('Comentario enviado.'); return refrescar(); },
+  async ajuste(f) { await API.equipos.ajuste(state.cache.equipo.equipo.id, datos(f)); return refrescar(); },
+  async sintesis(f) { await API.equipos.sintesis(state.cache.equipo.equipo.id, datos(f).sintesis); toast('Síntesis guardada.'); return refrescar(); },
+  async bitacora(f) {
+    const d = datos(f);
+    const respuestas = Object.fromEntries(Object.entries(d).filter(([k, v]) => k.startsWith('r_') && v.trim()).map(([k, v]) => [k.slice(2), v.trim()]));
+    const archivoUrl = await subirSiHay(f, 'archivo');
+    if (!Object.keys(respuestas).length && archivoUrl) respuestas.adjunto = 'Ver archivo adjunto';
+    if (!Object.keys(respuestas).length) throw new Error('Responde al menos una pregunta o adjunta un archivo.');
+    await API.bitacoras.crear({ experienciaId: state.cache.bitacora.exp.id, alcance: d.alcance, respuestas, archivoUrl });
+    toast('Guardado en la bitácora.');
+    return refrescar();
+  },
+  async 'pausa-respuesta'(f) {
+    const d = datos(f);
+    await API.bitacoras.crear({ experienciaId: state.cache.bitacora.exp.id, alcance: 'INDIVIDUAL', esPausa: true, respuestas: { pregunta: d.pregunta, pausa: d.pausa } });
+    await API.notificaciones.marcarLeida(f.dataset.notif).catch(() => {});
+    toast('Respuesta guardada.');
+    return refrescar();
+  },
+  async valorar(f) {
+    const d = datos(f);
+    const { comentario, ...niveles } = d;
+    await API.valoraciones.crear({ experienciaId: f.dataset.exp, rubricaId: f.dataset.rubrica, tipo: f.dataset.tipo, evaluadoId: f.dataset.evaluado || undefined, niveles, comentario: comentario || undefined });
+    toast('Valoración guardada.');
+    return refrescar();
+  },
+  async grupo(f) { await API.grupos.crear(datos(f).nombre); toast('Grupo creado.'); return refrescar(); },
+  async 'asignar-docente'(f) { await API.grupos.asignarDocente(f.dataset.id, datos(f).docenteId); toast('Docente asignado.'); return refrescar(); },
+  async usuario(f) {
+    const d = datos(f);
     const password = generarPasswordTemporal();
-    btnCrearUsuario.disabled = true; btnCrearUsuario.textContent = 'Creando…';
-    try{
-      await API.usuarios.crear({ nombre, email, password, rol, grupoId: rol==='ESTUDIANTE' ? grupoId : undefined });
-      state._crear.docente = false; state._crear.estudiante = false;
-      state._passwordGenerada = { nombre, email, password };
-      await cargarDatosPantalla(state.screen);
-      renderApp();
-    }catch(err){
-      mostrarErrorEnCaja('crearUsuarioError', err.message || 'No se pudo crear el usuario.');
-      btnCrearUsuario.disabled = false;
-      btnCrearUsuario.textContent = rol==='DOCENTE' ? 'Crear docente' : 'Crear estudiante';
-    }
-  };
+    await API.usuarios.crear({ nombre: d.nombre, email: d.email, password, rol: f.dataset.rol, grupoId: d.grupoId || undefined });
+    state._passwordGenerada = { nombre: d.nombre, email: d.email, password };
+    return refrescar();
+  },
+  async password(f) {
+    const d = datos(f);
+    if (d.nueva !== d.confirmar) throw new Error('La confirmación no coincide con la contraseña nueva.');
+    await API.usuarios.cambiarPassword(state.usuario.id, d.actual, d.nueva);
+    f.reset();
+    toast('Contraseña actualizada.');
+  },
+};
 
-  // Cambiar mi contraseña (pantalla "Mi perfil").
-  const btnCambiarPassword = document.getElementById('btnCambiarPassword');
-  if(btnCambiarPassword) btnCambiarPassword.onclick = async ()=>{
-    const actual = document.getElementById('pwActual').value;
-    const nueva = document.getElementById('pwNueva').value;
-    const confirmar = document.getElementById('pwConfirmar').value;
-    ocultarCaja('perfilOk');
+async function ejecutar(fn, elemento, ...args) {
+  const form = elemento.closest('form');
+  const caja = form?.querySelector('[data-error]');
+  if (caja) caja.hidden = true;
+  const botones = form ? form.querySelectorAll('button[type=submit]') : [elemento];
+  botones.forEach((b) => { b.disabled = true; });
+  try {
+    await fn(elemento, ...args);
+  } catch (err) {
+    if (err && err.status === 401) { cerrarSesion(); return; }
+    const msg = (err && err.message) || 'No se pudo completar la acción.';
+    if (caja && document.body.contains(caja)) { caja.textContent = msg; caja.hidden = false; caja.scrollIntoView({ block: 'nearest' }); } else toast(msg, 'error');
+  } finally {
+    botones.forEach((b) => { if (document.body.contains(b)) b.disabled = false; });
+  }
+}
 
-    if(!actual || !nueva || !confirmar){ mostrarErrorEnCaja('perfilError', 'Completa los tres campos.'); return; }
-    if(nueva.length < 8){ mostrarErrorEnCaja('perfilError', 'La contraseña nueva debe tener al menos 8 caracteres.'); return; }
-    if(nueva !== confirmar){ mostrarErrorEnCaja('perfilError', 'La confirmación no coincide con la contraseña nueva.'); return; }
+function onClickContenido(e) {
+  const b = e.target.closest('[data-accion]');
+  if (!b || b.disabled) return;
+  const fn = ACCIONES[b.dataset.accion];
+  if (fn) ejecutar(fn, b);
+}
 
-    ocultarCaja('perfilError');
-    btnCambiarPassword.disabled = true; btnCambiarPassword.textContent = 'Actualizando…';
-    try{
-      await API.usuarios.cambiarPassword(state.usuario.id, actual, nueva);
-      ['pwActual','pwNueva','pwConfirmar'].forEach(id=> document.getElementById(id).value = '');
-      mostrarErrorEnCaja('perfilOk', '✓ Contraseña actualizada correctamente.');
-    }catch(err){
-      mostrarErrorEnCaja('perfilError', err.message || 'No se pudo actualizar la contraseña.');
-    }
-    btnCambiarPassword.disabled = false; btnCambiarPassword.textContent = 'Actualizar contraseña';
-  };
+function onSubmitContenido(e) {
+  const f = e.target.closest('form[data-form]');
+  if (!f) return;
+  e.preventDefault();
+  if (!f.checkValidity()) { f.reportValidity(); return; }
+  const fn = FORMS[f.dataset.form];
+  if (fn) ejecutar((form) => fn(form, e.submitter), f);
+}
+
+function onChangeContenido(e) {
+  const s = e.target.closest('[data-cambio]');
+  if (!s) return;
+  const fn = CAMBIOS[s.dataset.cambio];
+  if (fn) ejecutar(fn, s);
 }
 
 // ============================================================
-// INIT — intenta restaurar sesión antes de mostrar el login
+// INICIO: restaurar sesión
 // ============================================================
-async function init(){
-  const sesion = API.Sesion.obtener();
-  if(sesion?.accessToken){
-    try{
+async function init() {
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+  if (API.Sesion.obtener()?.accessToken) {
+    try {
       const perfil = await API.auth.me();
-      state.usuario = perfil;
-      state.role = ROLE_MAP[perfil.rol] || null;
-      await bootstrapProyecto();
-      Realtime.conectar(onNuevaNotificacion);
-      await goto('inicio');
+      await iniciarSesion(perfil);
       return;
-    }catch{
+    } catch {
       API.Sesion.limpiar();
     }
   }

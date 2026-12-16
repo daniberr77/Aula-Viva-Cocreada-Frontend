@@ -1,17 +1,14 @@
 // ============================================================
 // AULA VIVA CO-CREADA — CLIENTE DE API
 // ============================================================
-// Reemplaza los datos de demostración de data.js por llamadas reales
-// al backend NestJS construido en este mismo proyecto. Sin build step:
-// se carga como <script> plano, expone `window.API`.
+// Llamadas al backend NestJS (rama ciclo-cocreacion). Sin build step:
+// se carga como <script> plano y expone `window.API`.
 //
-// Contrato exacto contra el que apunta (ver backend /src/modules/*):
+// Contrato (ver backend /src/modules/*):
 //   - Todas las rutas cuelgan de {BASE}/api/v1/...
-//   - Las respuestas de error tienen forma:
-//       { statusCode, timestamp, path, method, message, error }
-//   - Las respuestas de éxito NO están envueltas en { data: ... }
-//     EXCEPTO los reportes tabulares (indicadores/evidencias/riesgos/
-//     acciones-mejora) con ?formato=json, que sí devuelven { data: [...] }.
+//   - Error: { statusCode, timestamp, path, method, message, error };
+//     `message` puede ser una lista (p. ej. lo que le falta a un plan).
+//   - Las respuestas de éxito no van envueltas.
 // ============================================================
 
 const AULA_VIVA_CONFIG = {
@@ -178,6 +175,25 @@ async function apiFetch(path, { method = 'GET', body, auth = true, query } = {})
 }
 
 // ------------------------------------------------------------
+// Descargas y archivos (necesitan el token, así que no sirven <a href>)
+// ------------------------------------------------------------
+async function fetchConToken(url, opciones = {}) {
+  const pedir = async () => {
+    try {
+      return await fetch(url, { ...opciones, headers: { ...(opciones.headers || {}), Authorization: `Bearer ${Sesion.accessToken}` } });
+    } catch {
+      throw new ApiError(MENSAJE_SIN_CONEXION, 0);
+    }
+  };
+  let res = await pedir();
+  if (res.status === 401 && Sesion.activa) {
+    await refrescarToken();
+    res = await pedir();
+  }
+  return res;
+}
+
+// ------------------------------------------------------------
 // API pública
 // ------------------------------------------------------------
 const API = {
@@ -185,7 +201,6 @@ const API = {
   Sesion,
   config: AULA_VIVA_CONFIG,
 
-  // ---- Auth ----
   auth: {
     async login(email, password) {
       const data = await apiFetch('/auth/login', { method: 'POST', body: { email, password }, auth: false });
@@ -199,258 +214,45 @@ const API = {
         Sesion.limpiar();
       }
     },
-    me() {
-      return apiFetch('/auth/me');
-    },
+    me: () => apiFetch('/auth/me'),
   },
 
-  // ---- Proyecto ----
-  proyectos: {
-    listar() {
-      return apiFetch('/proyectos');
-    },
-    obtener(id) {
-      return apiFetch(`/proyectos/${id}`);
-    },
-    actualizar(id, dto) {
-      return apiFetch(`/proyectos/${id}`, { method: 'PATCH', body: dto });
-    },
-    panelImplementacion(id) {
-      return apiFetch(`/proyectos/${id}/panel-implementacion`);
-    },
-  },
+  // Marco metodológico: fases, instrumentos, preguntas de bitácora, escala.
+  marco: () => apiFetch('/ciclo/marco'),
 
-  // ---- Fases ----
-  fases: {
-    listar(proyectoId) {
-      return apiFetch('/fases', { query: { proyectoId } });
-    },
-    obtener(id) {
-      return apiFetch(`/fases/${id}`);
-    },
-    cerrar(id, forzar = false) {
-      return apiFetch(`/fases/${id}/cerrar`, { method: 'POST', body: { forzar } });
-    },
-  },
-
-  // ---- Grupos ----
   grupos: {
-    listar(proyectoId) {
-      return apiFetch('/grupos', { query: { proyectoId } });
-    },
-    misGrupos() {
-      return apiFetch('/grupos/mis-grupos');
-    },
-    obtener(id) {
-      return apiFetch(`/grupos/${id}`);
-    },
+    listar: () => apiFetch('/grupos'),
+    misGrupos: () => apiFetch('/grupos/mis-grupos'),
+    obtener: (id) => apiFetch(`/grupos/${id}`),
+    crear: (nombre) => apiFetch('/grupos', { method: 'POST', body: { nombre } }),
+    asignarDocente: (id, docenteId) => apiFetch(`/grupos/${id}/docentes`, { method: 'POST', body: { docenteId } }),
   },
 
-  // ---- Actividades ----
-  actividades: {
-    listar(filtro = {}) {
-      return apiFetch('/actividades', { query: filtro });
-    },
-    hoy() {
-      return apiFetch('/actividades/hoy');
-    },
-    obtener(id) {
-      return apiFetch(`/actividades/${id}`);
-    },
-    crear(dto) {
-      return apiFetch('/actividades', { method: 'POST', body: dto });
-    },
-    actualizar(id, dto) {
-      return apiFetch(`/actividades/${id}`, { method: 'PATCH', body: dto });
-    },
-    iniciar(id) {
-      return apiFetch(`/actividades/${id}/iniciar`, { method: 'POST' });
-    },
-    cerrar(id) {
-      return apiFetch(`/actividades/${id}/cerrar`, { method: 'POST' });
-    },
-    requiereAjuste(id, observaciones) {
-      return apiFetch(`/actividades/${id}/requiere-ajuste`, { method: 'PATCH', body: { observaciones } });
-    },
-  },
-
-  // ---- Indicadores ----
-  indicadores: {
-    listar(filtro = {}) {
-      return apiFetch('/indicadores', { query: filtro });
-    },
-    evaluacion(nivel) {
-      return apiFetch('/indicadores/evaluacion', { query: { nivel } });
-    },
-    obtener(id) {
-      return apiFetch(`/indicadores/${id}`);
-    },
-    registrarMedicion(id, dto) {
-      return apiFetch(`/indicadores/${id}/mediciones`, { method: 'POST', body: dto });
-    },
-  },
-
-  // ---- Evidencias ----
-  evidencias: {
-    listar(filtro = {}) {
-      return apiFetch('/evidencias', { query: filtro });
-    },
-    obtener(id) {
-      return apiFetch(`/evidencias/${id}`);
-    },
-    crear(dto) {
-      return apiFetch('/evidencias', { method: 'POST', body: dto });
-    },
-    revisar(id, dto) {
-      return apiFetch(`/evidencias/${id}/revision`, { method: 'PATCH', body: dto });
-    },
-  },
-
-  // ---- Cierre de sesión de aula ----
-  cierresSesion: {
-    crear(dto) {
-      return apiFetch('/cierres-sesion', { method: 'POST', body: dto });
-    },
-    porActividad(actividadId) {
-      return apiFetch(`/cierres-sesion/actividad/${actividadId}`);
-    },
-    misCierres() {
-      return apiFetch('/cierres-sesion/mis-cierres');
-    },
-  },
-
-  // ---- Bitácoras SMART ----
-  bitacoras: {
-    guardar(dto) {
-      return apiFetch('/bitacoras-smart', { method: 'POST', body: dto });
-    },
-    miBitacora() {
-      return apiFetch('/bitacoras-smart/mi-bitacora');
-    },
-    historial(estudianteId) {
-      return apiFetch(`/bitacoras-smart/estudiante/${estudianteId}/historial`);
-    },
-    resumenGrupo(grupoId) {
-      return apiFetch(`/bitacoras-smart/grupo/${grupoId}/resumen`);
-    },
-  },
-
-  // ---- Riesgos ----
-  riesgos: {
-    listar(proyectoId, nivel) {
-      return apiFetch('/riesgos', { query: { proyectoId, nivel } });
-    },
-    crear(dto) {
-      return apiFetch('/riesgos', { method: 'POST', body: dto });
-    },
-    actualizar(id, dto) {
-      return apiFetch(`/riesgos/${id}`, { method: 'PATCH', body: dto });
-    },
-  },
-
-  // ---- Acciones de mejora ----
-  accionesMejora: {
-    listar(filtro = {}) {
-      return apiFetch('/acciones-mejora', { query: filtro });
-    },
-    crear(dto) {
-      return apiFetch('/acciones-mejora', { method: 'POST', body: dto });
-    },
-    actualizar(id, dto) {
-      return apiFetch(`/acciones-mejora/${id}`, { method: 'PATCH', body: dto });
-    },
-  },
-
-  // ---- Validación de expertos ----
-  validacionExpertos: {
-    listar(proyectoId) {
-      return apiFetch('/validacion-expertos', { query: { proyectoId } });
-    },
-    ultima(proyectoId) {
-      return apiFetch('/validacion-expertos/ultima', { query: { proyectoId } });
-    },
-  },
-
-  // ---- Asistente pedagógico ----
-  asistente: {
-    reglas() {
-      return apiFetch('/asistente/reglas', { auth: false });
-    },
-    queHagoAhora() {
-      return apiFetch('/asistente/que-hago-ahora');
-    },
-    queDeboAjustar() {
-      return apiFetch('/asistente/que-debo-ajustar');
-    },
-    queEstaPasando(indicadorId) {
-      return apiFetch(`/asistente/que-esta-pasando/${indicadorId}`);
-    },
-  },
-
-  // ---- Notificaciones ----
-  notificaciones: {
-    listar(soloNoLeidas = false) {
-      return apiFetch('/notificaciones', { query: { soloNoLeidas } });
-    },
-    contarNoLeidas() {
-      return apiFetch('/notificaciones/no-leidas/conteo');
-    },
-    marcarLeida(id) {
-      return apiFetch(`/notificaciones/${id}/leida`, { method: 'PATCH' });
-    },
-    marcarTodasLeidas() {
-      return apiFetch('/notificaciones/leer-todas', { method: 'PATCH' });
-    },
-  },
-
-  // ---- Reportes ----
-  reportes: {
-    fase(faseId) {
-      return apiFetch(`/reportes/fase/${faseId}`);
-    },
-    docente(docenteId) {
-      return apiFetch(`/reportes/docente/${docenteId}`);
-    },
-    grupo(grupoId) {
-      return apiFetch(`/reportes/grupo/${grupoId}`);
-    },
-    institucional(proyectoId) {
-      return apiFetch(`/reportes/institucional/${proyectoId}`);
-    },
-    // Los siguientes tres devuelven { data: [...] } (ver nota de contrato arriba).
-    async indicadores(nivel) {
-      const r = await apiFetch('/reportes/indicadores', { query: { nivel, formato: 'json' } });
-      return r?.data ?? r;
-    },
-    async evidencias(faseId) {
-      const r = await apiFetch('/reportes/evidencias', { query: { faseId, formato: 'json' } });
-      return r?.data ?? r;
-    },
-    async riesgos(proyectoId) {
-      const r = await apiFetch(`/reportes/riesgos/${proyectoId}`, { query: { formato: 'json' } });
-      return r?.data ?? r;
-    },
-    csvUrl(tipo, params = {}) {
-      const qs = new URLSearchParams({ ...params, formato: 'csv' }).toString();
-      return `${AULA_VIVA_CONFIG.apiBase}/reportes/${tipo}?${qs}`;
-    },
-    // Un <a href> no envía el token Bearer, así que el backend respondía 401.
-    // Se descarga con fetch autenticado (mismo endpoint y parámetros) y se
-    // entrega el archivo al navegador como blob.
-    async descargarCsv(tipo, nombreArchivo, params = {}) {
-      const url = this.csvUrl(tipo, params);
-      const pedir = async () => {
-        try {
-          return await fetch(url, { headers: { Authorization: `Bearer ${Sesion.accessToken}` } });
-        } catch {
-          throw new ApiError(MENSAJE_SIN_CONEXION, 0);
-        }
-      };
-      let res = await pedir();
-      if (res.status === 401 && Sesion.activa) {
-        await refrescarToken();
-        res = await pedir();
-      }
+  experiencias: {
+    listar: () => apiFetch('/experiencias'),
+    obtener: (id) => apiFetch(`/experiencias/${id}`),
+    crear: (dto) => apiFetch('/experiencias', { method: 'POST', body: dto }),
+    actualizar: (id, dto) => apiFetch(`/experiencias/${id}`, { method: 'PATCH', body: dto }),
+    eliminar: (id) => apiFetch(`/experiencias/${id}`, { method: 'DELETE' }),
+    iniciar: (id) => apiFetch(`/experiencias/${id}/iniciar`, { method: 'POST' }),
+    avanzar: (id, forzar = false) => apiFetch(`/experiencias/${id}/avanzar-fase`, { method: 'POST', body: { forzar } }),
+    iterar: (id, fase, motivo) => apiFetch(`/experiencias/${id}/iterar`, { method: 'POST', body: { fase, motivo } }),
+    resumenCierre: (id) => apiFetch(`/experiencias/${id}/resumen-cierre`),
+    cerrar: (id, dto) => apiFetch(`/experiencias/${id}/cerrar`, { method: 'POST', body: dto }),
+    crearEquipo: (id, dto) => apiFetch(`/experiencias/${id}/equipos`, { method: 'POST', body: dto }),
+    miEquipo: (id) => apiFetch(`/experiencias/${id}/mi-equipo`),
+    aportes: (id) => apiFetch(`/experiencias/${id}/aportes`),
+    aportar: (id, dto) => apiFetch(`/experiencias/${id}/aportes`, { method: 'POST', body: dto }),
+    pausa: (id, pregunta) => apiFetch(`/experiencias/${id}/pausa`, { method: 'POST', body: { pregunta } }),
+    emociones: (id) => apiFetch(`/experiencias/${id}/emociones`),
+    tablero: (id) => apiFetch(`/experiencias/${id}/tablero`),
+    ficha: (id, estudianteId) => apiFetch(`/experiencias/${id}/estudiantes/${estudianteId}`),
+    evaluarAlertas: (id) => apiFetch(`/experiencias/${id}/alertas/evaluar`, { method: 'POST' }),
+    pendientes: (id) => apiFetch(`/experiencias/${id}/valoraciones/pendientes`),
+    evaluacion: (id, fase) => apiFetch(`/experiencias/${id}/evaluacion`, { query: { fase } }),
+    radar: (id, estudianteId) => apiFetch(`/experiencias/${id}/radar`, { query: { estudianteId } }),
+    async descargarInforme(id, nombreArchivo) {
+      const res = await fetchConToken(`${AULA_VIVA_CONFIG.apiBase}/experiencias/${id}/informe.csv`);
       if (!res.ok) throw new ApiError(mensajePorEstado(res.status), res.status);
       const blob = await res.blob();
       const a = document.createElement('a');
@@ -461,28 +263,89 @@ const API = {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     },
-    informeFinal(proyectoId) {
-      return apiFetch(`/reportes/informe-final/${proyectoId}`);
+  },
+
+  aportes: {
+    destacar: (id) => apiFetch(`/aportes/${id}/destacar`, { method: 'PATCH' }),
+  },
+
+  equipos: {
+    obtener: (id) => apiFetch(`/equipos/${id}`),
+    actualizar: (id, dto) => apiFetch(`/equipos/${id}`, { method: 'PATCH', body: dto }),
+    eliminar: (id) => apiFetch(`/equipos/${id}`, { method: 'DELETE' }),
+    roles: (id, roles) => apiFetch(`/equipos/${id}/roles`, { method: 'PATCH', body: { roles } }),
+    acuerdo: (id, dto) => apiFetch(`/equipos/${id}/acuerdos`, { method: 'POST', body: dto }),
+    tarea: (id, dto) => apiFetch(`/equipos/${id}/tareas`, { method: 'POST', body: dto }),
+    grafo: (id, dto) => apiFetch(`/equipos/${id}/grafo`, { method: 'PUT', body: dto }),
+    diagnostico: (id) => apiFetch(`/equipos/${id}/plan/diagnostico`),
+    proponerPlan: (id) => apiFetch(`/equipos/${id}/plan/proponer`, { method: 'POST' }),
+    revisarPlan: (id, aprobado, comentario) => apiFetch(`/equipos/${id}/plan/revisar`, { method: 'POST', body: { aprobado, comentario } }),
+    seguimiento: (id, dto) => apiFetch(`/equipos/${id}/seguimiento`, { method: 'POST', body: dto }),
+    ajuste: (id, dto) => apiFetch(`/equipos/${id}/ajustes`, { method: 'POST', body: dto }),
+    sintesis: (id, sintesis) => apiFetch(`/equipos/${id}/sintesis`, { method: 'PATCH', body: { sintesis } }),
+  },
+
+  acuerdos: { eliminar: (id) => apiFetch(`/acuerdos/${id}`, { method: 'DELETE' }) },
+
+  tareas: {
+    actualizar: (id, dto) => apiFetch(`/tareas/${id}`, { method: 'PATCH', body: dto }),
+    eliminar: (id) => apiFetch(`/tareas/${id}`, { method: 'DELETE' }),
+  },
+
+  bitacoras: {
+    crear: (dto) => apiFetch('/bitacoras', { method: 'POST', body: dto }),
+    listar: (filtro) => apiFetch('/bitacoras', { query: filtro }),
+    retro: (id, texto) => apiFetch(`/bitacoras/${id}/retroalimentacion`, { method: 'PATCH', body: { texto } }),
+  },
+
+  emociones: { registrar: (dto) => apiFetch('/emociones', { method: 'POST', body: dto }) },
+
+  evidencias: {
+    listar: (filtro) => apiFetch('/evidencias', { query: filtro }),
+    crear: (dto) => apiFetch('/evidencias', { method: 'POST', body: dto }),
+    revisar: (id, dto) => apiFetch(`/evidencias/${id}/revision`, { method: 'PATCH', body: dto }),
+    // Sube el archivo y devuelve { url }; luego se crea el registro con archivoUrl.
+    async subir(archivo) {
+      const fd = new FormData();
+      fd.append('archivo', archivo);
+      const res = await fetchConToken(`${AULA_VIVA_CONFIG.apiBase}/evidencias/upload`, { method: 'POST', body: fd });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok) {
+        const m = Array.isArray(payload?.message) ? payload.message.join(' · ') : payload?.message;
+        throw new ApiError(m || mensajePorEstado(res.status), res.status, payload);
+      }
+      return payload;
     },
   },
 
-  // ---- Usuarios (coordinación) ----
+  rubricas: {
+    listar: (experienciaId) => apiFetch('/rubricas', { query: { experienciaId } }),
+    crear: (dto) => apiFetch('/rubricas', { method: 'POST', body: dto }),
+  },
+
+  valoraciones: { crear: (dto) => apiFetch('/valoraciones', { method: 'POST', body: dto }) },
+
+  seguimiento: {
+    miAula: () => apiFetch('/seguimiento/mi-aula'),
+    miReto: () => apiFetch('/seguimiento/mi-reto'),
+    resumen: () => apiFetch('/seguimiento/resumen'),
+  },
+
+  notificaciones: {
+    listar: (soloNoLeidas = false) => apiFetch('/notificaciones', { query: { soloNoLeidas } }),
+    contarNoLeidas: () => apiFetch('/notificaciones/no-leidas/conteo'),
+    marcarLeida: (id) => apiFetch(`/notificaciones/${id}/leida`, { method: 'PATCH' }),
+    marcarTodasLeidas: () => apiFetch('/notificaciones/leer-todas', { method: 'PATCH' }),
+  },
+
   usuarios: {
-    listar(pagination = {}) {
-      return apiFetch('/usuarios', { query: pagination });
-    },
-    crear(dto) {
-      return apiFetch('/usuarios', { method: 'POST', body: dto });
-    },
-    cambiarPassword(id, passwordActual, passwordNueva) {
-      return apiFetch(`/usuarios/${id}/password`, { method: 'PATCH', body: { passwordActual, passwordNueva } });
-    },
+    listar: (pagination = {}) => apiFetch('/usuarios', { query: pagination }),
+    crear: (dto) => apiFetch('/usuarios', { method: 'POST', body: dto }),
+    cambiarPassword: (id, passwordActual, passwordNueva) =>
+      apiFetch(`/usuarios/${id}/password`, { method: 'PATCH', body: { passwordActual, passwordNueva } }),
   },
 
-  // ---- Salud ----
-  health() {
-    return apiFetch('/health', { auth: false });
-  },
+  health: () => apiFetch('/health', { auth: false }),
 };
 
 window.API = API;

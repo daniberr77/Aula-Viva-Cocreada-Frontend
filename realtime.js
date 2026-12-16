@@ -2,8 +2,9 @@
 // AULA VIVA CO-CREADA — NOTIFICACIONES EN TIEMPO REAL
 // ============================================================
 // Se conecta al namespace 'notificaciones' del backend (ver
-// src/modules/notificaciones/notificaciones.gateway.ts). Requiere que
-// index.html haya cargado el cliente de socket.io antes que este archivo.
+// src/modules/notificaciones/notificaciones.gateway.ts). El cliente de
+// socket.io lo entrega el mismo backend (/socket.io/socket.io.js): no
+// depende de un CDN externo y se carga solo cuando hay sesión.
 // ============================================================
 
 const Realtime = {
@@ -11,7 +12,16 @@ const Realtime = {
 
   conectar(onNotificacion) {
     if (!window.io) {
-      console.warn('socket.io-client no está cargado; las notificaciones en vivo quedarán desactivadas.');
+      if (this._cargando) return;
+      this._cargando = true;
+      const script = document.createElement('script');
+      script.src = `${API.config.wsBase}/socket.io/socket.io.js`;
+      script.onload = () => { this._cargando = false; this.conectar(onNotificacion); };
+      script.onerror = () => {
+        this._cargando = false;
+        console.warn('No se pudo cargar socket.io; las notificaciones en vivo quedan desactivadas.');
+      };
+      document.head.appendChild(script);
       return;
     }
     const token = API.Sesion.accessToken;

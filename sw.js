@@ -2,8 +2,8 @@
 // Guarda la interfaz (HTML, CSS, JS, ícono) para que la app abra rápido y
 // se pueda instalar en el celular. Los datos del backend NUNCA se guardan
 // aquí: van siempre a la red, con su token.
-const VERSION = 'aula-viva-v2-ciclo';
-const ARCHIVOS = ['./', 'index.html', 'styles.css', 'api.js', 'realtime.js', 'app.js', 'icon.svg', 'manifest.webmanifest'];
+const VERSION = 'aula-viva-v3';
+const ARCHIVOS = ['./', 'index.html', 'styles.css', 'config.js', 'api.js', 'realtime.js', 'app.js', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));
@@ -21,6 +21,8 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  // En producción la API y los archivos subidos comparten dominio con la app: van siempre a la red.
+  if (/^\/(api|socket\.io|uploads)\//.test(url.pathname)) return;
   e.respondWith(
     fetch(e.request)
       .then((res) => {

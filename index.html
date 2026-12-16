@@ -10,23 +10,14 @@
 
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Aula Viva">
-<!-- Configuración: cambiar antes de desplegar a producción -->
-<script>
-  // En desarrollo local (docker-compose del backend) no hace falta tocar esto.
-  // En producción, apuntar al dominio real del backend, por ejemplo:
-  //   window.AULA_VIVA_API_BASE = 'https://api.aulaviva.upb.edu.co/api/v1';
-  //   window.AULA_VIVA_WS_BASE  = 'https://api.aulaviva.upb.edu.co';
-  window.AULA_VIVA_API_BASE = window.AULA_VIVA_API_BASE || 'http://localhost:3000/api/v1';
-  window.AULA_VIVA_WS_BASE = window.AULA_VIVA_WS_BASE || 'http://localhost:3000';
-</script>
-<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
 </head>
 <body>
   <div id="root"></div>
+  <script src="config.js"></script>
   <script src="api.js"></script>
   <script src="realtime.js"></script>
   <script src="app.js"></script>
